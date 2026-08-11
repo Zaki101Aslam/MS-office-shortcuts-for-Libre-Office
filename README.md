@@ -1,3 +1,6 @@
+
+</think>
+
 # MS Office Shortcuts for LibreOffice
 
 This repository provides LibreOffice configuration files that map common Microsoft Office keyboard shortcuts to their LibreOffice equivalents. It covers Writer (Word), Calc (Excel), and Impress (PowerPoint).
@@ -78,7 +81,7 @@ This static analysis tool checks:
 
 ### End-to-End GUI Verification
 
-To verify that the shortcuts actually work in a real LibreOffice instance, you can run the GUI verification script. This script **simulates keystrokes** (typing, deleting, selecting, saving) and verifies the resulting document content.
+To verify that the shortcuts actually work in a real LibreOffice instance, you can run the GUI verification scripts. These scripts **simulate keystrokes** (typing, deleting, selecting, saving) and verify the resulting document content.
 
 **Prerequisites:**
 *   A graphical desktop environment (Windows, Linux with X11/Wayland, or macOS).
@@ -90,7 +93,8 @@ To verify that the shortcuts actually work in a real LibreOffice instance, you c
 
 **Running the Test:**
 ```bash
-python3 src/verify_shortcuts_gui.py
+python3 src/verify_calc_gui.py
+python3 src/verify_impress_gui.py
 ```
 *Note: Do not touch your mouse or keyboard while the test is running. The test will perform typing, backspace, delete, and selection operations and strictly verify the output document content.*
 
