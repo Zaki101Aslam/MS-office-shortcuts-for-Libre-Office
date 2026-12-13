@@ -1,16 +1,27 @@
+"""Generate LibreOffice .cfg accelerator packages from JSON mappings.
+
+Each .cfg is a zip holding Configurations2/accelerator/current.xml plus a
+META-INF/manifest.xml (the same shape LibreOffice writes for its own UI
+configuration packages). The zip has no mimetype entry: the configuration
+loader keys off the manifest, and LibreOffice's own exports have none.
+"""
+import argparse
 import json
 import os
-import zipfile
-import argparse
 import sys
+import zipfile
 import xml.sax.saxutils
+import xml.etree.ElementTree as ET
 
-# Key Mappings
-KEY_MAP = {
+# --- Key tables -------------------------------------------------------------
+# Base-key codes are the css::awt::Key names from vcl keycodes.hxx. Punctuation
+# glyphs map to the *unshifted* physical key; the generator adds the shift
+# modifier automatically for glyphs that require Shift on a US layout, so
+# e.g. "Ctrl+Shift+." and "Ctrl+Shift+>" both yield KEY_POINT + shift.
+BASE_KEY_MAP = {
     "SPACE": "KEY_SPACE",
     "ENTER": "KEY_RETURN",
     "RETURN": "KEY_RETURN",
-    "ESC": "KEY_ESCAPE",
     "ESCAPE": "KEY_ESCAPE",
     "BACKSPACE": "KEY_BACKSPACE",
     "DELETE": "KEY_DELETE",
@@ -24,153 +35,242 @@ KEY_MAP = {
     "PAGEDOWN": "KEY_PAGEDOWN",
     "TAB": "KEY_TAB",
     "INSERT": "KEY_INSERT",
-    "+": "KEY_ADD",      # Numpad +
-    "PLUS": "KEY_ADD",   # Alias
-    "-": "KEY_SUBTRACT", # Numpad -
-    "MINUS": "KEY_SUBTRACT",
-    "=": "KEY_EQUAL",
+    # Numpad operators
+    "ADD": "KEY_ADD",
+    "SUBTRACT": "KEY_SUBTRACT",
+    "MULTIPLY": "KEY_MULTIPLY",
+    "DIVIDE": "KEY_DIVIDE",
+    "DECIMAL": "KEY_DECIMAL",
+    # Punctuation names (unshifted physical keys)
     "EQUAL": "KEY_EQUAL",
-    ".": "KEY_POINT",
     "POINT": "KEY_POINT",
-    ",": "KEY_COMMA",
     "COMMA": "KEY_COMMA",
-    ";": "KEY_SEMICOLON",
     "SEMICOLON": "KEY_SEMICOLON",
-    ":": "KEY_SEMICOLON", # Shift handled separately
-    "[": "KEY_BRACKETLEFT", # Check specific code
-    "]": "KEY_BRACKETRIGHT",
+    "COLON": "KEY_COLON",
     "BRACKETLEFT": "KEY_BRACKETLEFT",
     "BRACKETRIGHT": "KEY_BRACKETRIGHT",
-    "'": "KEY_QUOTELEFT", # Verify
-    "QUOTE": "KEY_QUOTELEFT",
-    "<": "KEY_LESS",
-    ">": "KEY_GREATER",
+    "BACKSLASH": "KEY_BACKSLASH",
+    "QUOTELEFT": "KEY_QUOTELEFT",
+    "QUOTERIGHT": "KEY_QUOTERIGHT",
+    "TILDE": "KEY_TILDE",
+    "NUMBERSIGN": "KEY_NUMBERSIGN",
+    "RIGHTCURLYBRACKET": "KEY_RIGHTCURLYBRACKET",
+    "LESS": "KEY_LESS",        # German-layout unshifted < key
+    "GREATER": "KEY_GREATER",  # German-layout shifted < key
+    "OPEN": "KEY_OPEN",
+    "CONTEXTMENU": "KEY_CONTEXTMENU",
+    "CAPSLOCK": "KEY_CAPSLOCK",
+    "NUMLOCK": "KEY_NUMLOCK",
+    "SCROLLLOCK": "KEY_SCROLLLOCK",
+}
+for _char in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
+    BASE_KEY_MAP[_char] = f"KEY_{_char}"
+for _i in range(1, 27):
+    BASE_KEY_MAP[f"F{_i}"] = f"KEY_F{_i}"
+
+# Single glyph -> (base key name, needs_shift). US layout:
+#   shifted: ! @ # $ % ^ & * ( ) _ + { } | : " < > ? ~
+#   unshifted: - = [ ] \ ; ' , . / `
+# "<" / ">" are NOT here: on German layouts they are their own physical keys
+# (KEY_LESS / KEY_GREATER, both valid codes); on US layouts they are
+# Shift+,/Shift+., which the verifier warns about. "LESS"/"GREATER" names
+# resolve in BASE_KEY_MAP, and GREATER folds to LESS + shift.
+_GLYPHS = {
+    "-": ("SUBTRACT", False), "_": ("SUBTRACT", True),        # minus key
+    "=": ("EQUAL", False), "+": ("EQUAL", True),              # equals key
+    "[": ("BRACKETLEFT", False), "{": ("BRACKETLEFT", True),
+    "]": ("BRACKETRIGHT", False), "}": ("BRACKETRIGHT", True),
+    "\\": ("BACKSLASH", False), "|": ("BACKSLASH", True),
+    ";": ("SEMICOLON", False), ":": ("SEMICOLON", True),
+    "'": ("QUOTERIGHT", False), '"': ("QUOTERIGHT", True),
+    ",": ("COMMA", False), "<": ("COMMA", True),
+    ".": ("POINT", False), ">": ("POINT", True),
+    "/": ("DIVIDE", False), "?": ("DIVIDE", True),
+    "`": ("QUOTELEFT", False), "~": ("TILDE", True),
+    "!": ("1", True), "@": ("2", True), "#": ("3", True), "$": ("4", True),
+    "%": ("5", True), "^": ("6", True), "&": ("7", True), "*": ("8", True),
+    "(": ("9", True), ")": ("0", True),
 }
 
-# Populate standard keys
-for char in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789":
-    KEY_MAP[char] = f"KEY_{char}"
-for i in range(1, 13):
-    KEY_MAP[f"F{i}"] = f"KEY_F{i}"
+# Every KEY_* identifier the accelerator loader accepts (keymapping.cxx +
+# keycodes.hxx). Used to reject unknown keys instead of emitting dead XML.
+VALID_KEY_CODES = {
+    "KEY_0", "KEY_1", "KEY_2", "KEY_3", "KEY_4", "KEY_5", "KEY_6", "KEY_7",
+    "KEY_8", "KEY_9",
+    "KEY_A", "KEY_B", "KEY_C", "KEY_D", "KEY_E", "KEY_F", "KEY_G", "KEY_H",
+    "KEY_I", "KEY_J", "KEY_K", "KEY_L", "KEY_M", "KEY_N", "KEY_O", "KEY_P",
+    "KEY_Q", "KEY_R", "KEY_S", "KEY_T", "KEY_U", "KEY_V", "KEY_W", "KEY_X",
+    "KEY_Y", "KEY_Z",
+    "KEY_ADD", "KEY_BACKSPACE", "KEY_BRACKETLEFT", "KEY_BRACKETRIGHT",
+    "KEY_CAPSLOCK", "KEY_COLON", "KEY_COMMA", "KEY_CONTEXTMENU", "KEY_COPY",
+    "KEY_CUT", "KEY_DECIMAL", "KEY_DELETE", "KEY_DIVIDE", "KEY_DOWN",
+    "KEY_END", "KEY_EQUAL", "KEY_ESCAPE", "KEY_FIND", "KEY_FRONT",
+    "KEY_GREATER", "KEY_HANGUL_HANJA", "KEY_HELP", "KEY_HOME", "KEY_INSERT",
+    "KEY_LEFT", "KEY_LESS", "KEY_MENU", "KEY_MULTIPLY", "KEY_NUMBERSIGN",
+    "KEY_NUMLOCK", "KEY_OPEN", "KEY_PAGEDOWN", "KEY_PAGEUP", "KEY_PASTE",
+    "KEY_POINT", "KEY_PROPERTIES", "KEY_QUOTELEFT", "KEY_QUOTERIGHT",
+    "KEY_REPEAT", "KEY_RETURN", "KEY_RIGHT", "KEY_RIGHTCURLYBRACKET",
+    "KEY_SCROLLLOCK", "KEY_SEMICOLON", "KEY_SPACE", "KEY_SUBTRACT", "KEY_TAB",
+    "KEY_TILDE", "KEY_UNDO", "KEY_UP",
+} | {f"KEY_F{i}" for i in range(1, 27)}
 
-# Blocked Shortcuts (System conflicts)
+# System shortcuts that must never be rebound.
 BLOCKED_SHORTCUTS = {
     "ALT+F4", "CTRL+ALT+DELETE", "CTRL+SHIFT+ESC", "ALT+TAB", "ALT+SPACE",
-    "CTRL+ESC", "WIN", "META"
+    "CTRL+ESC",
 }
 
+MODIFIER_ALIASES = {
+    "CTRL": "mod1", "CONTROL": "mod1",
+    "ALT": "mod2",
+    "SHIFT": "shift",
+    "META": "mod3", "WIN": "mod3", "CMD": "mod3", "COMMAND": "mod3", "SUPER": "mod3",
+}
+
+# Which app a mappings/<stem>.json and defaults/<stem>.json belong to.
+APPS = {
+    "writer": ("mappings/writer.json", "defaults/writer.json",
+               "dist/Word_Shortcuts_for_Writer.cfg"),
+    "calc": ("mappings/calc.json", "defaults/calc.json",
+             "dist/Excel_Shortcuts_for_Calc.cfg"),
+    "impress": ("mappings/impress.json", "defaults/impress.json",
+                "dist/PowerPoint_Shortcuts_for_Impress.cfg"),
+}
+
+# Repo root = parent of src/ (so scripts work from any cwd).
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def repo_path(*parts):
+    return os.path.join(REPO_ROOT, *parts)
+
+
+_KEY_ALIASES = {
+    "ESC": "ESCAPE", "ENTER": "RETURN", "RET": "RETURN",
+    "DEL": "DELETE", "BKSP": "BACKSPACE", "BS": "BACKSPACE",
+    "PGUP": "PAGEUP", "PGDN": "PAGEDOWN",
+    "PLUS": "+", "MINUS": "-", "EQUALS": "=",
+}
+
+
+def normalize_key_name(name):
+    """Uppercase and resolve common aliases (does not handle glyphs)."""
+    key = name.strip().upper().replace(" ", "")
+    return _KEY_ALIASES.get(key, key)
+
+
 def parse_shortcut(shortcut_str):
-    # Handle Ctrl++ case where split("+") creates empty strings
-    # "Ctrl++" -> ["Ctrl", "", ""]
-    # "Ctrl+Shift++" -> ["Ctrl", "Shift", "", ""]
-    parts = shortcut_str.upper().split("+")
+    """Parse 'Ctrl+Shift+;' into (KEY_CODE, {shift, mod1, mod2, mod3}).
 
-    modifiers = {
-        "shift": "false",
-        "mod1": "false", # Ctrl
-        "mod2": "false"  # Alt
-    }
+    Handles the awkward cases: 'Ctrl++' (literal + key), shifted glyphs
+    ('Ctrl+Shift+.' == 'Ctrl+>'), and the empty token split('+') produces.
+    Returns (None, modifiers) for unparsable input; never guesses a code.
+    """
+    modifiers = {"shift": False, "mod1": False, "mod2": False, "mod3": False}
+    text = shortcut_str.strip()
+    if not text:
+        return None, modifiers
 
-    code = None
-
-    # Filter empty parts which represent the literal "+" key (if it was a separator)
-    # But wait, "A+B" -> ["A", "B"]. "A++" -> ["A", "", ""].
-    # If we have empty strings, it means there were adjacent + signs.
-    # "Ctrl++" means Ctrl and +.
-
-    cleaned_parts = []
-    i = 0
-    while i < len(parts):
-        part = parts[i]
+    # Split on '+', but a repeated '+' means the literal + key.
+    # "Ctrl++".split("+") -> ["Ctrl", "", ""]: an empty token followed by
+    # another empty token is a "+" key. A lone trailing empty ("Ctrl+")
+    # is a typo, not a key.
+    raw_parts = text.split("+")
+    tokens = []
+    for i, part in enumerate(raw_parts):
+        if part == "" and i + 1 < len(raw_parts) and raw_parts[i + 1] == "":
+            tokens.append("+")
+            continue
+        if part == "" and i == len(raw_parts) - 1 and len(tokens) == 0:
+            tokens.append("+")  # the whole shortcut is "+"
+            continue
         if part == "":
-            # Found a gap, meaning we hit a + separator that was followed by another +
-            # or preceded by one?
-            # "Ctrl++" -> split -> "Ctrl", "", ""
-            # The key is likely "+"
-            cleaned_parts.append("+")
-            # Skip the next empty string if it exists?
-            # "Ctrl++".split("+") is ['Ctrl', '', '']
-            # The last empty string is because + is at the end.
-            i += 1
-        else:
-            cleaned_parts.append(part)
-        i += 1
+            continue
+        tokens.append(part)
 
-    # Re-process cleaned parts
-    final_parts = []
-    for part in cleaned_parts:
-        if part == "CTRL":
-            modifiers["mod1"] = "true"
-        elif part == "ALT":
-            modifiers["mod2"] = "true"
-        elif part == "SHIFT":
-            modifiers["shift"] = "true"
-        elif part == "":
-            pass # ignore
+    key = None
+    for token in tokens:
+        name = normalize_key_name(token)
+        if len(token) == 1 and token.isalpha():
+            name = token.upper()  # never alias a one-letter key
+        if name in MODIFIER_ALIASES:
+            modifiers[MODIFIER_ALIASES[name]] = True
+        elif key is None:
+            key = token
         else:
-            final_parts.append(part)
+            # Two non-modifier keys: keep the last (never occurs in the
+            # shipped mappings).
+            key = token
 
-    if len(final_parts) == 0:
-        # Maybe it was just "+" ?
-        if "+" in shortcut_str and "CTRL" not in shortcut_str.upper():
-             code = KEY_MAP["+"]
-    elif len(final_parts) == 1:
-        key = final_parts[0]
-        if key in KEY_MAP:
-            code = KEY_MAP[key]
-        else:
-            code = f"KEY_{key}"
-    else:
-        # Multiple non-modifier keys? Error.
-        # But wait, maybe the loop logic above missed something.
-        # Let's trust that the last part is the key.
-        key = final_parts[-1]
-        if key in KEY_MAP:
-            code = KEY_MAP[key]
-        else:
-            code = f"KEY_{key}"
+    if key is None:
+        return None, modifiers
+    return resolve_key(key, modifiers)
 
-    return code, modifiers
+
+def resolve_key(token, modifiers):
+    """Resolve one key token to a KEY_* code, applying the implied shift."""
+    token = token.strip()
+    if token in _GLYPHS:
+        name, needs_shift = _GLYPHS[token]
+        if needs_shift:
+            modifiers["shift"] = True
+        code = BASE_KEY_MAP.get(name, f"KEY_{name}")
+        return (code if code in VALID_KEY_CODES else None), modifiers
+
+    name = normalize_key_name(token)
+    if name in BASE_KEY_MAP:
+        code = BASE_KEY_MAP[name]
+        # The shifted variant of the < > key folds onto the base key + shift.
+        if name == "GREATER":
+            modifiers["shift"] = True
+            code = "KEY_LESS"
+        return (code if code in VALID_KEY_CODES else None), modifiers
+
+    # Unknown named key: emit KEY_<NAME> only if it is a real code.
+    code = f"KEY_{name}"
+    return (code if code in VALID_KEY_CODES else None), modifiers
+
+
+def _escape(value):
+    return xml.sax.saxutils.escape(value, {'"': "&quot;"})
+
 
 def create_xml(mappings):
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<!DOCTYPE accel:acceleratorlist PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "accelerator.dtd">',
-        '<accel:acceleratorlist xmlns:accel="http://openoffice.org/2001/accel" xmlns:xlink="http://www.w3.org/1999/xlink">'
+        '<accel:acceleratorlist xmlns:accel="http://openoffice.org/2001/accel" xmlns:xlink="http://www.w3.org/1999/xlink">',
     ]
-
+    seen = set()
     for mapping in mappings:
         shortcut = mapping["ms_shortcut"]
         command = mapping["uno_command"]
-
-        # Check for blocked shortcuts
-        norm_shortcut = shortcut.upper().replace(" ", "")
-        if norm_shortcut in BLOCKED_SHORTCUTS:
-            print(f"Skipping blocked system shortcut: {shortcut}")
+        norm = shortcut.upper().replace(" ", "")
+        if norm in BLOCKED_SHORTCUTS:
+            print(f"Skipping blocked system shortcut: {shortcut}",
+                  file=sys.stderr)
             continue
-
         code, modifiers = parse_shortcut(shortcut)
-
         if not code:
-            print(f"Warning: Could not parse key for {shortcut}")
+            print(f"Warning: Could not parse key for {shortcut}",
+                  file=sys.stderr)
             continue
-
-        # Escape special characters in XML attributes
-        command_escaped = xml.sax.saxutils.escape(command)
-        code_escaped = xml.sax.saxutils.escape(code)
-
-        attr_str = f'accel:code="{code_escaped}" xlink:href="{command_escaped}"'
-        if modifiers["shift"] == "true":
-            attr_str += ' accel:shift="true"'
-        if modifiers["mod1"] == "true":
-            attr_str += ' accel:mod1="true"'
-        if modifiers["mod2"] == "true":
-            attr_str += ' accel:mod2="true"'
-
-        lines.append(f' <accel:item {attr_str}/>')
-
+        signature = (code, modifiers["shift"], modifiers["mod1"],
+                     modifiers["mod2"], modifiers["mod3"])
+        if signature in seen:
+            print(f"Skipping duplicate shortcut {shortcut} -> {command}",
+                  file=sys.stderr)
+            continue
+        seen.add(signature)
+        attrs = [f'accel:code="{_escape(code)}"',
+                 f'xlink:href="{_escape(command)}"']
+        for mod in ("shift", "mod1", "mod2", "mod3"):
+            if modifiers[mod]:
+                attrs.append(f'accel:{mod}="true"')
+        lines.append(f' <accel:item {" ".join(attrs)}/>')
     lines.append('</accel:acceleratorlist>')
     return "\n".join(lines)
+
 
 def create_manifest():
     return """<?xml version="1.0" encoding="UTF-8"?>
@@ -180,147 +280,189 @@ def create_manifest():
  <manifest:file-entry manifest:full-path="Configurations2/accelerator/current.xml" manifest:media-type=""/>
 </manifest:manifest>"""
 
+
+def load_mappings(path):
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    if not isinstance(data, list):
+        raise ValueError(f"{path}: expected a JSON list of mappings")
+    for i, row in enumerate(data):
+        for field in ("command_name", "uno_command", "ms_shortcut"):
+            if field not in row:
+                raise ValueError(f"{path} row {i + 1}: missing {field!r}")
+    return data
+
+
+def merge_mappings(custom, defaults):
+    """Defaults first, then customs; a custom replaces a default bound to
+    the same shortcut. Order is stable for reproducible output."""
+    custom_by_key = {m["ms_shortcut"].upper().replace(" ", ""): m
+                     for m in custom}
+    merged = []
+    for default in defaults or []:
+        key = default["ms_shortcut"].upper().replace(" ", "")
+        if key not in custom_by_key:
+            merged.append(default)
+        else:
+            print(f"Overriding default {default['ms_shortcut']} with custom "
+                  f"{custom_by_key[key]['ms_shortcut']}", file=sys.stderr)
+    merged.extend(custom)
+    return merged
+
+
 def generate_package(json_path, output_path, defaults_path=None):
     print(f"Reading {json_path}...")
-    with open(json_path, 'r') as f:
-        custom_mappings = json.load(f)
+    custom = load_mappings(json_path)
+    defaults = None
+    if defaults_path:
+        if os.path.exists(defaults_path):
+            print(f"Reading defaults from {defaults_path}...")
+            defaults = load_mappings(defaults_path)
+        else:
+            print(f"Warning: defaults file not found: {defaults_path}",
+                  file=sys.stderr)
+    final = merge_mappings(custom, defaults)
+    xml_content = create_xml(final)
+    # Fail fast on malformed XML instead of shipping a broken .cfg.
+    ET.fromstring(xml_content)
 
-    # Load defaults if provided
-    final_mappings = []
-    if defaults_path and os.path.exists(defaults_path):
-        print(f"Reading defaults from {defaults_path}...")
-        with open(defaults_path, 'r') as f:
-            default_mappings = json.load(f)
-
-        # Create a dictionary of custom shortcuts to easily check for overrides
-        # Keying by shortcut string (normalized) to detect conflicts
-        custom_keys = {m["ms_shortcut"].upper().replace(" ", ""): m for m in custom_mappings}
-
-        # Add defaults ONLY if they don't conflict with custom mappings
-        for default in default_mappings:
-            key = default["ms_shortcut"].upper().replace(" ", "")
-            if key not in custom_keys:
-                final_mappings.append(default)
-            else:
-                print(f"Overriding default {default['ms_shortcut']} with custom {custom_keys[key]['ms_shortcut']}")
-
-        # Add all custom mappings
-        final_mappings.extend(custom_mappings)
-    else:
-        final_mappings = custom_mappings
-
-    xml_content = create_xml(final_mappings)
-    manifest_content = create_manifest()
-
-    with zipfile.ZipFile(output_path, 'w') as zf:
-        # Mimetype should be first and uncompressed
-        zf.writestr("mimetype", "application/vnd.sun.xml.ui.configuration", compress_type=zipfile.ZIP_STORED)
-        zf.writestr("Configurations2/accelerator/current.xml", xml_content)
-        zf.writestr("META-INF/manifest.xml", manifest_content)
-
+    out_dir = os.path.dirname(os.path.abspath(output_path))
+    os.makedirs(out_dir, exist_ok=True)
+    with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        # Fixed timestamps keep rebuilds byte-for-byte reproducible.
+        for name, data in (
+            ("Configurations2/accelerator/current.xml", xml_content),
+            ("META-INF/manifest.xml", create_manifest()),
+        ):
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, data)
     print(f"Generated {output_path}")
+
+
+def build_all():
+    for stem, (mapping_rel, defaults_rel, out_rel) in APPS.items():
+        mapping_path = repo_path(mapping_rel)
+        if not os.path.exists(mapping_path):
+            print(f"Warning: missing {mapping_path}, skipping {stem}",
+                  file=sys.stderr)
+            continue
+        generate_package(mapping_path, repo_path(out_rel),
+                         repo_path(defaults_rel))
+
 
 def interactive_mode():
     print("Interactive Mode")
     print("----------------")
+    files = {stem: (repo_path(m), repo_path(d), repo_path(o))
+             for stem, (m, d, o) in APPS.items()}
 
-    files = {
-        "1": ("mappings/writer.json", "Writer"),
-        "2": ("mappings/calc.json", "Calc"),
-        "3": ("mappings/impress.json", "Impress")
-    }
-
+    names = list(files)
     print("Select application:")
-    for k, v in files.items():
-        print(f"{k}. {v[1]}")
+    for i, name in enumerate(names, 1):
+        print(f"{i}. {name.capitalize()}")
 
-    choice = input("Choice: ")
-    if choice not in files:
+    choice = input("Choice: ").strip()
+    if not choice.isdigit() or not (1 <= int(choice) <= len(names)):
         print("Invalid choice.")
         return
-
-    filepath, app_name = files[choice]
+    stem = names[int(choice) - 1]
+    filepath, def_path, out_path = files[stem]
+    app_name = stem.capitalize()
 
     if not os.path.exists(filepath):
         print(f"Mapping file {filepath} not found.")
         return
 
-    with open(filepath, 'r') as f:
-        mappings = json.load(f)
+    mappings = load_mappings(filepath)
 
     while True:
         print(f"\nCurrent Mappings for {app_name}:")
         for idx, m in enumerate(mappings):
-            print(f"{idx + 1}. {m['command_name']} -> {m['ms_shortcut']} ({m['uno_command']})")
-
+            print(f"{idx + 1}. {m['command_name']} -> {m['ms_shortcut']} "
+                  f"({m['uno_command']})")
         print("\nOptions: (E)dit, (A)dd, (S)ave & Exit, (Q)uit")
-        opt = input("Option: ").upper()
+        opt = input("Option: ").strip().upper()
 
         if opt == "Q":
             break
         elif opt == "S":
-            with open(filepath, 'w') as f:
-                json.dump(mappings, f, indent=4)
+            with open(filepath, "w", encoding="utf-8") as fh:
+                json.dump(mappings, fh, indent=4)
             print("Saved mappings.")
-
-            gen = input("Generate .cfg file now? (Y/n): ").upper()
+            gen = input("Generate .cfg file now? (Y/n): ").strip().upper()
             if gen != "N":
-                # Determine output path based on app_name
-                if not os.path.exists("dist"):
-                    os.makedirs("dist")
-
-                out_path = f"dist/Word_Shortcuts_for_Writer.cfg"
-                def_path = "defaults/writer.json"
-
-                if app_name == "Calc":
-                    out_path = f"dist/Excel_Shortcuts_for_Calc.cfg"
-                    def_path = "defaults/calc.json"
-                elif app_name == "Impress":
-                    out_path = f"dist/PowerPoint_Shortcuts_for_Impress.cfg"
-                    def_path = "defaults/impress.json"
-
                 generate_package(filepath, out_path, def_path)
             break
         elif opt == "E":
-            idx = int(input("Enter number to edit: ")) - 1
+            raw = input("Enter number to edit: ").strip()
+            if not raw.isdigit():
+                print("Invalid number.")
+                continue
+            idx = int(raw) - 1
             if 0 <= idx < len(mappings):
                 item = mappings[idx]
                 print(f"Editing {item['command_name']}")
-                new_shortcut = input(f"New Shortcut (current: {item['ms_shortcut']}): ")
+                new_shortcut = input(
+                    f"New Shortcut (current: {item['ms_shortcut']}): "
+                ).strip()
                 if new_shortcut:
-                    item['ms_shortcut'] = new_shortcut
+                    item["ms_shortcut"] = new_shortcut
             else:
                 print("Invalid index.")
         elif opt == "A":
-            name = input("Command Name: ")
-            uno = input("UNO Command (e.g. .uno:Save): ")
-            sc = input("Shortcut (e.g. Ctrl+S): ")
-            mappings.append({
-                "command_name": name,
-                "uno_command": uno,
-                "ms_shortcut": sc
-            })
+            name = input("Command Name: ").strip()
+            uno = input("UNO Command (e.g. .uno:Save): ").strip()
+            sc = input("Shortcut (e.g. Ctrl+S): ").strip()
+            if name and uno and sc:
+                mappings.append({"command_name": name, "uno_command": uno,
+                                 "ms_shortcut": sc})
+            else:
+                print("All fields are required; nothing added.")
+
+
+def _default_pair_for(map_path):
+    """mappings/<stem>.json -> (defaults/<stem>.json, dist/<App>.cfg)."""
+    stem = os.path.splitext(os.path.basename(map_path))[0]
+    if stem in APPS:
+        _, defaults_rel, out_rel = APPS[stem]
+        return repo_path(defaults_rel), repo_path(out_rel)
+    return None, None
+
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Generate LibreOffice shortcut config")
-    parser.add_argument("--map", help="Path to JSON mapping file")
-    parser.add_argument("--out", help="Output path for .cfg file")
-    parser.add_argument("--interactive", action="store_true", help="Run in interactive mode")
-
+    parser = argparse.ArgumentParser(
+        description="Generate LibreOffice shortcut .cfg packages")
+    parser.add_argument("--map", help="Path to a JSON mapping file")
+    parser.add_argument("--out", help="Output .cfg path")
+    parser.add_argument("--defaults",
+                        help="Defaults JSON (auto-paired from --map)")
+    parser.add_argument("--interactive", action="store_true",
+                        help="Run in interactive mode")
+    parser.add_argument("--app", choices=sorted(APPS),
+                        help="Build just one app (writer/calc/impress)")
     args = parser.parse_args()
 
     if args.interactive:
         interactive_mode()
-    elif args.map and args.out:
-        generate_package(args.map, args.out)
+    elif args.map:
+        defaults_path = args.defaults
+        out_path = args.out
+        if defaults_path is None or out_path is None:
+            paired_defaults, paired_out = _default_pair_for(args.map)
+            defaults_path = defaults_path or paired_defaults
+            out_path = out_path or paired_out
+        if not out_path:
+            parser.error("--out is required when --map is not one of "
+                         "mappings/{writer,calc,impress}.json")
+        try:
+            generate_package(args.map, out_path, defaults_path)
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(1)
+    elif args.app:
+        mapping_rel, defaults_rel, out_rel = APPS[args.app]
+        generate_package(repo_path(mapping_rel), repo_path(out_rel),
+                         repo_path(defaults_rel))
     else:
-        # Default behavior: generate all
-        if not os.path.exists("dist"):
-            os.makedirs("dist")
-
-        if os.path.exists("mappings/writer.json"):
-            generate_package("mappings/writer.json", "dist/Word_Shortcuts_for_Writer.cfg", "defaults/writer.json")
-        if os.path.exists("mappings/calc.json"):
-            generate_package("mappings/calc.json", "dist/Excel_Shortcuts_for_Calc.cfg", "defaults/calc.json")
-        if os.path.exists("mappings/impress.json"):
-            generate_package("mappings/impress.json", "dist/PowerPoint_Shortcuts_for_Impress.cfg", "defaults/impress.json")
+        build_all()

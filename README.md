@@ -1,99 +1,288 @@
 # MS Office Shortcuts for LibreOffice
 
-This repository provides LibreOffice configuration files that map common Microsoft Office keyboard shortcuts to their LibreOffice equivalents. It covers Writer (Word), Calc (Excel), and Impress (PowerPoint).
+Keyboard shortcuts from Microsoft Office, mapped onto LibreOffice Writer,
+Calc, and Impress — without breaking LibreOffice's built-in shortcuts
+(arrows, Tab, Enter, Ctrl+arrows, etc. all keep working).
 
-## Features
+Each app ships as a ready-to-import `.cfg` in [`dist/`](dist/) (generated
+from the JSON in [`mappings/`](mappings/), never hand-edited):
 
-*   **Word -> Writer:** Maps shortcuts like Clear Formatting (`Ctrl+Space`), Go To (`Ctrl+G`), Font Size (`Ctrl+Shift+<`, `>`), etc.
-*   **Excel -> Calc:** Maps shortcuts like Insert/Delete Rows (`Ctrl++`, `Ctrl+-`), Insert Date/Time (`Ctrl+;`, `Ctrl+Shift+:`), etc.
-*   **PowerPoint -> Impress:** Maps shortcuts like New Slide (`Ctrl+M`), Duplicate Slide (`Ctrl+D`), Presentation Mode (`F5`, `Shift+F5`).
-*   **Customization Tool:** Includes a Python script to easily modify shortcuts and generate your own configuration files.
+| File | App |
+| --- | --- |
+| `Word_Shortcuts_for_Writer.cfg` | Writer (Word muscle memory) |
+| `Excel_Shortcuts_for_Calc.cfg` | Calc (Excel muscle memory) |
+| `PowerPoint_Shortcuts_for_Impress.cfg` | Impress (PowerPoint muscle memory) |
 
-## Installation
+## Install
 
-### Using Pre-generated Configurations
+1. Download the `.cfg` for your app from [`dist/`](dist/).
+2. Open LibreOffice (Writer, Calc, or Impress).
+3. Go to **Tools → Customize… → Keyboard** tab.
+4. Click **Load…** (right side), pick the `.cfg`, click **Open**.
+5. Verify the list looks right and click **OK**.
 
-1.  Download the `.cfg` file for the application you want to configure from the `dist/` folder:
-    *   `Word_Shortcuts_for_Writer.cfg`
-    *   `Excel_Shortcuts_for_Calc.cfg`
-    *   `PowerPoint_Shortcuts_for_Impress.cfg`
+> **macOS:** these configs bind `Ctrl+…` to mod1, which is ⌘ (Command) on
+> macOS — so Office muscle memory lands on the key Mac users already use.
+> If you want literal Ctrl bindings instead, see "Shortcut syntax" (`Cmd+…`
+> emits mod3).
 
-2.  Open LibreOffice (Writer, Calc, or Impress).
+## Shortcut syntax
 
-3.  Go to **Tools** > **Customize...**
+Mappings are JSON rows of `{command_name, uno_command, ms_shortcut}`.
+Shortcuts are modifier chains ending in a key, e.g. `Ctrl+Shift+;`,
+`Ctrl+Alt+V`, `Shift+F5`, `F12`, `Ctrl++`, `Ctrl+Shift+_`.
 
-4.  Select the **Keyboard** tab.
+- Modifiers: `Ctrl`/`Control` → mod1, `Alt` → mod2, `Shift`, `Meta`/`Cmd` → mod3.
+- Shifted punctuation folds to the base key + Shift automatically:
+  `Ctrl+Shift+>` ≡ `Ctrl+Shift+.` ≡ `Ctrl+>` (all become `KEY_POINT` + shift).
+- Unknown key names are rejected (the generator prints a warning and skips
+  the row) instead of being guessed — a guessed `KEY_FOO` would silently
+  never fire in LibreOffice.
+- System shortcuts (`Alt+F4`, `Alt+Tab`, …) are blocked.
 
-5.  Click the **Load...** button on the right side.
+## What's mapped
 
-6.  Select the downloaded `.cfg` file.
+Defaults (LibreOffice's own bindings) are kept and merged under the custom
+mappings; a custom row replaces a default only when both use the same
+shortcut. The tables below list the **custom** (Office-style) rows — arrow
+keys, Home/End, Ctrl+arrows, etc. come from `defaults/*.json` and are listed
+in their files.
 
-7.  Click **Open**.
+### Writer — `mappings/writer.json` (53)
 
-8.  Verify the shortcuts are loaded and click **OK**.
+| Shortcut | Command | Action |
+| --- | --- | --- |
+| Ctrl+N | NewDoc | New Document |
+| Ctrl+O | Open | Open |
+| Ctrl+S | Save | Save |
+| F12 | SaveAs | Save As |
+| Ctrl+P | Print | Print |
+| Ctrl+W | CloseDoc | Close |
+| Ctrl+Q | Quit | Quit |
+| Ctrl+Z | Undo | Undo |
+| Ctrl+Y | Redo | Redo |
+| F4 | Repeat | Repeat Action |
+| Ctrl+X | Cut | Cut |
+| Ctrl+C | Copy | Copy |
+| Ctrl+V | Paste | Paste |
+| Ctrl+Alt+V | PasteSpecial | Paste Special |
+| Ctrl+A | SelectAll | Select All |
+| Ctrl+F | SearchDialog | Find |
+| Ctrl+H | SearchDialog | Find & Replace |
+| Ctrl+G | GotoPage | Go To Page |
+| Ctrl+B | Bold | Bold |
+| Ctrl+I | Italic | Italic |
+| Ctrl+U | Underline | Underline |
+| Ctrl+Shift+D | UnderlineDouble | Double Underline |
+| Ctrl+Space | ResetAttributes | Clear Direct Formatting |
+| Ctrl+Shift+. | Grow | Grow Font |
+| Ctrl+] | Grow | Grow Font (Alt) |
+| Ctrl+Shift+, | Shrink | Shrink Font |
+| Ctrl+[ | Shrink | Shrink Font (Alt) |
+| Ctrl+= | SubScript | Subscript |
+| Ctrl+Shift+= | SuperScript | Superscript |
+| Shift+F3 | ChangeCaseRotateCase | Change Case Cycle |
+| Ctrl+Shift+K | SmallCaps | Small Caps |
+| Ctrl+L | LeftPara | Align Left |
+| Ctrl+E | CenterPara | Align Center |
+| Ctrl+R | RightPara | Align Right |
+| Ctrl+J | JustifyPara | Justify |
+| Ctrl+M | IncrementIndent | Increase Indent |
+| Ctrl+Shift+M | DecrementIndent | Decrease Indent |
+| Ctrl+T | HangingIndent | Hanging Indent |
+| Ctrl+1 | SpacePara1 | Single Spacing |
+| Ctrl+2 | SpacePara2 | Double Spacing |
+| Ctrl+5 | SpacePara15 | 1.5 Spacing |
+| Ctrl+Shift+N | StyleApply?Style:string=Standard&FamilyName:string=ParagraphStyles | Normal Style |
+| Ctrl+Alt+1 | StyleApply?Style:string=Heading%201&FamilyName:string=ParagraphStyles | Heading 1 |
+| Ctrl+Alt+2 | StyleApply?Style:string=Heading%202&FamilyName:string=ParagraphStyles | Heading 2 |
+| Ctrl+Alt+3 | StyleApply?Style:string=Heading%203&FamilyName:string=ParagraphStyles | Heading 3 |
+| Ctrl+Alt+Shift+S | DesignerDialog | Styles Pane |
+| Ctrl+Shift+L | DefaultBullet | Toggle Bullets |
+| F7 | SpellDialog | Spellcheck |
+| Shift+F7 | ThesaurusDialog | Thesaurus |
+| Ctrl+Shift+E | TrackChanges | Track Changes |
+| Ctrl+Alt+M | InsertAnnotation | Insert Comment |
+| Ctrl+Shift+8 | ControlCodes | Show/Hide Marks |
+| Ctrl+F6 | WindowList | Window List (Switch Document) |
 
-## Customization
+### Calc — `mappings/calc.json` (44)
 
-If you want to change any of the mappings or add new ones, you can use the included Python script.
+| Shortcut | Command | Action |
+| --- | --- | --- |
+| Ctrl+N | NewDoc | New Document |
+| Ctrl+O | Open | Open |
+| Ctrl+S | Save | Save |
+| F12 | SaveAs | Save As |
+| Ctrl+P | Print | Print |
+| Ctrl+F2 | PrintPreview | Print Preview |
+| Ctrl+W | CloseDoc | Close |
+| Ctrl+Q | Quit | Quit |
+| Ctrl+Z | Undo | Undo |
+| Ctrl+Y | Redo | Redo |
+| Ctrl+X | Cut | Cut |
+| Ctrl+C | Copy | Copy |
+| Ctrl+V | Paste | Paste |
+| Ctrl+Alt+V | PasteSpecial | Paste Special |
+| Ctrl+A | SelectAll | Select All |
+| Ctrl+F | SearchDialog | Find |
+| Ctrl+H | SearchDialog | Replace |
+| Ctrl+G | GoToCurrentCell | Go To |
+| Ctrl+B | Bold | Bold |
+| Ctrl+I | Italic | Italic |
+| Ctrl+U | Underline | Underline |
+| Ctrl+1 | FormatCellDialog | Format Cells |
+| Ctrl+Shift+6 | NumberFormatScientific | Scientific Format |
+| Ctrl+Shift+2 | NumberFormatTime | Time Format |
+| Ctrl+Shift+3 | NumberFormatDate | Date Format |
+| Ctrl+Shift+4 | NumberFormatCurrency | Currency Format |
+| Ctrl+Shift+5 | NumberFormatPercent | Percent Format |
+| Ctrl+Shift+7 | FormatCellBorders | Apply Outline Border |
+| Ctrl+Shift+_ | FormatCellDialog | Remove Borders |
+| Ctrl+D | FillDown | Fill Down |
+| Ctrl+R | FillRight | Fill Right |
+| Ctrl+; | InsertCurrentDate | Insert Date |
+| Ctrl+Shift+; | InsertCurrentTime | Insert Time |
+| Ctrl+Shift+= | InsCellsCtrl | Insert/Cells/Rows |
+| Ctrl+- | Delete | Delete/Cells/Rows |
+| Shift+F11 | InsertSheet | Insert Sheet |
+| Shift+F3 | FunctionDialog | Function Wizard |
+| F4 | ToggleRelative | Toggle References |
+| F9 | Calculate | Recalculate |
+| Ctrl+Shift+L | DataFilterAutoFilter | AutoFilter |
+| Ctrl+K | HyperlinkDialog | Hyperlink |
+| Shift+F2 | InsertAnnotation | Insert Comment |
+| Ctrl+Space | SelectColumn | Select Column |
+| Shift+Space | SelectRow | Select Row |
 
-### Prerequisites
+### Impress — `mappings/impress.json` (50)
 
-*   Python 3 installed.
+| Shortcut | Command | Action |
+| --- | --- | --- |
+| Ctrl+N | NewDoc | New Presentation |
+| Ctrl+O | Open | Open |
+| Ctrl+S | Save | Save |
+| F12 | SaveAs | Save As |
+| Ctrl+Shift+S | SaveAs | Save As (Alt) |
+| Ctrl+P | Print | Print |
+| Ctrl+W | CloseDoc | Close |
+| Ctrl+Q | Quit | Quit |
+| Ctrl+M | InsertPage | New Slide |
+| Ctrl+Shift+D | DuplicatePage | Duplicate Slide |
+| Ctrl+D | DuplicatePage | Duplicate Slide (Alt) |
+| Ctrl+Z | Undo | Undo |
+| Ctrl+Y | Redo | Redo |
+| Ctrl+X | Cut | Cut |
+| Ctrl+C | Copy | Copy |
+| Ctrl+V | Paste | Paste |
+| Ctrl+Alt+V | PasteSpecial | Paste Special |
+| Ctrl+A | SelectAll | Select All |
+| Ctrl+F | SearchDialog | Find |
+| Ctrl+H | SearchDialog | Replace |
+| Ctrl+B | Bold | Bold |
+| Ctrl+I | Italic | Italic |
+| Ctrl+U | Underline | Underline |
+| Ctrl+= | SubScript | Subscript |
+| Ctrl+Shift+= | SuperScript | Superscript |
+| Shift+F3 | ChangeCaseRotateCase | Change Case Cycle |
+| Ctrl+Shift+> | Grow | Increase Font Size |
+| Ctrl+Shift+< | Shrink | Decrease Font Size |
+| Ctrl+] | Grow | Increase Font Size (Alt) |
+| Ctrl+[ | Shrink | Decrease Font Size (Alt) |
+| Ctrl+L | LeftPara | Align Left |
+| Ctrl+E | CenterPara | Align Center |
+| Ctrl+R | RightPara | Align Right |
+| Ctrl+J | JustifyPara | Justify |
+| Alt+Shift+Left | OutlineLeft | Promote |
+| Alt+Shift+Right | OutlineRight | Demote |
+| Alt+Shift+Up | OutlineUp | Move Up |
+| Alt+Shift+Down | OutlineDown | Move Down |
+| Ctrl+G | Group | Group |
+| Ctrl+Shift+G | Ungroup | Ungroup |
+| Ctrl+Shift+] | BringToFront | Bring to Front |
+| Ctrl+Shift+[ | SendToBack | Send to Back |
+| F5 | Presentation | Slide Show |
+| Shift+F5 | PresentationCurrentSlide | Slide Show Current |
+| Ctrl+F4 | NotesMode | Notes View |
+| Ctrl+F5 | DiaMode | Slide Sorter |
+| Ctrl+F7 | MasterPage | Master View |
+| F7 | SpellDialog | Spellcheck |
+| Shift+F7 | ThesaurusDialog | Thesaurus |
+| Ctrl+Alt+M | InsertAnnotation | Insert Comment |
 
-### Steps
-
-1.  Clone this repository.
-    ```bash
-    git clone https://github.com/Zaki101Aslam/MS-office-shortcuts-for-Libre-Office
-    cd MS-office-shortcuts-for-Libre-Office
-    ```
-
-2.  Run the customization script in interactive mode:
-    ```bash
-    python3 src/generate_config.py --interactive
-    ```
-
-3.  Follow the on-screen prompts:
-    *   Select the application (Writer, Calc, or Impress).
-    *   **Edit (E):** Change an existing shortcut.
-    *   **Add (A):** Add a new shortcut mapping (requires knowing the UNO command).
-    *   **Save (S):** Save your changes and generate a new `.cfg` file.
-
-4.  Import the generated `.cfg` file into LibreOffice as described in the Installation section.
-
-## Verification
-
-To verify that the generated configuration files are valid (correct XML structure, valid UNO command format, and no duplicate keys), you can run the included verification script:
+## Customize
 
 ```bash
-python3 src/verify_config.py
+git clone https://github.com/Zaki101Aslam/MS-office-shortcuts-for-Libre-Office
+cd MS-office-shortcuts-for-Libre-Office
 ```
 
-This static analysis tool checks:
-*   Integrity of the Zip archive.
-*   Presence of required XML files.
-*   Correct XML namespaces.
-*   Duplicate key assignments within a single file.
-*   Valid command format (must start with `.uno:`).
+Build everything (no arguments), one app, or a single file. Defaults are
+auto-paired from `mappings/<app>.json`:
 
-### End-to-End GUI Verification
-
-To verify that the shortcuts actually work in a real LibreOffice instance, you can run the GUI verification script. This script **simulates keystrokes** (typing, deleting, selecting, saving) and verifies the resulting document content.
-
-**Prerequisites:**
-*   A graphical desktop environment (Windows, Linux with X11/Wayland, or macOS).
-*   LibreOffice installed and reachable via `libreoffice` or `soffice` command.
-*   Python libraries:
-    ```bash
-    pip install pyautogui odfpy
-    ```
-
-**Running the Test:**
 ```bash
-python3 src/verify_shortcuts_gui.py
+python3 src/generate_config.py                      # all three apps -> dist/
+python3 src/generate_config.py --app writer         # just Writer
+python3 src/generate_config.py --map mappings/calc.json --out /tmp/Calc.cfg
+python3 src/generate_config.py --interactive        # menu: edit/add/save
 ```
-*Note: Do not touch your mouse or keyboard while the test is running. The test will perform typing, backspace, delete, and selection operations and strictly verify the output document content.*
+
+Rebuilds are byte-for-byte reproducible, and `dist/` is committed so you can
+download a `.cfg` without cloning. CI fails if `dist/` is stale.
+
+## Verify
+
+```bash
+python3 -m unittest discover -s tests -v   # parser/generator unit tests
+python3 src/generate_config.py
+python3 src/verify_config.py                # structure, KEY_* codes, duplicates
+```
+
+`verify_config.py` checks the zip + manifest, XML validity, that every
+`accel:code` is a real LibreOffice `KEY_*` code, that commands start with
+`.uno:`, and that no shortcut is bound twice. Missing critical keys
+(arrows, Ctrl+C, …) and German-layout `KEY_LESS`/`KEY_GREATER` bindings are
+warnings, not failures.
+
+### GUI verification (optional, needs a desktop)
+
+The `verify_*_gui.py` scripts drive a real LibreOffice with keystrokes and
+check the saved document. They take over your mouse/keyboard while running.
+
+```bash
+pip install -r requirements.txt   # pyautogui + odfpy
+python3 src/verify_shortcuts_gui.py   # Writer
+python3 src/verify_writer_gui.py
+python3 src/verify_calc_gui.py
+python3 src/verify_impress_gui.py
+```
+
+Test documents land in `test-output/`.
+
+## Known limitations
+
+- **Impress commands not yet re-verified against a live Impress.** The
+  Impress-specific commands (`InsertPage`, `DuplicatePage`, `Presentation`,
+  `NotesMode`, `DiaMode`, `MasterPage`, …) weren't in the Generic/Writer/
+  Calc command lists checked during the audit, and no LibreOffice was
+  available in the build environment. They follow LibreOffice's documented
+  slot names, and `verify_impress_gui.py` covers New Slide + Duplicate
+  Slide — please report anything that doesn't fire.
+- **Shared `.uno:ContextMenu`, `.uno:WordLeftSel`/`WordRightSel`, and
+  `.uno:GoTo*Sel` defaults** likewise weren't in those three lists; they're
+  dispatch-level commands LibreOffice handles internally, kept as-is.
+- **Layouts:** punctuation assumes a US layout. `Ctrl+Shift+<`/`>` in the
+  Impress map resolve to the physical `,`/`.` keys (US < and >), which is
+  what the verifier's KEY_LESS/KEY_GREATER warning is about.
+- On macOS, `Ctrl+…` entries bind mod1 (⌘). Use `Cmd+…` rows if you want
+  Command-key bindings distinct from Ctrl.
 
 ## Contributing
 
-Feel free to open issues or pull requests to suggest more mappings! The mappings are stored in JSON files in the `mappings/` directory.
+Open an issue or PR with new rows in `mappings/*.json` (or corrections to
+`defaults/*.json`), then run the generator + verifier and commit the
+regenerated `dist/*.cfg` in the same PR.
+
+## License
+
+[GPL-3.0](LICENSE)

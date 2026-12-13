@@ -1,0 +1,4 @@
+# GUI verification only (verify_*_gui.py). The generator/verifier need
+# nothing beyond the standard library.
+pyautogui
+odfpy

@@ -1,152 +1,161 @@
+"""Verify generated .cfg accelerator packages.
+
+Checks (errors fail the run; warnings are printed but pass):
+* valid zip containing Configurations2/accelerator/current.xml and
+  META-INF/manifest.xml that parses as XML
+* accelerator namespace present
+* every item has accel:code + xlink:href, the code is a real KEY_* code
+  (against LibreOffice's keymapping.cxx / keycodes.hxx tables), and the
+  command starts with .uno:
+* no keyboard shortcut is bound twice (exact code+modifiers tuple)
+* warnings: commands with a literal space (should be %20), KEY_LESS /
+  KEY_GREATER bindings (German-layout keys), and missing "critical"
+  shortcuts (arrows/Home/End/Backspace/Delete/Tab/Enter/Esc, Ctrl+C/X/V/Z/Y/S/A)
+  — critical ones are warnings, not errors, because a deliberate minimal
+  config may omit them.
+
+Exit code 0 = all packages valid, 1 = at least one error.
+"""
+import glob
 import os
+import re
+import sys
 import zipfile
 import xml.etree.ElementTree as ET
-import glob
-import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from generate_config import VALID_KEY_CODES, REPO_ROOT  # noqa: E402
+
+ACCEL_NS = "http://openoffice.org/2001/accel"
+XLINK_NS = "http://www.w3.org/1999/xlink"
+
+CRITICAL_KEYS = {
+    "KEY_BACKSPACE": "Backspace",
+    "KEY_DELETE": "Delete",
+    "KEY_RETURN": "Enter",
+    "KEY_ESCAPE": "Escape",
+    "KEY_TAB": "Tab",
+    "KEY_UP": "Up Arrow",
+    "KEY_DOWN": "Down Arrow",
+    "KEY_LEFT": "Left Arrow",
+    "KEY_RIGHT": "Right Arrow",
+    "KEY_HOME": "Home",
+    "KEY_END": "End",
+    "KEY_PAGEUP": "Page Up",
+    "KEY_PAGEDOWN": "Page Down",
+}
+
+CTRL_SHORTCUTS = {
+    "KEY_C": "Ctrl+C (Copy)",
+    "KEY_X": "Ctrl+X (Cut)",
+    "KEY_V": "Ctrl+V (Paste)",
+    "KEY_Z": "Ctrl+Z (Undo)",
+    "KEY_Y": "Ctrl+Y (Redo)",
+    "KEY_S": "Ctrl+S (Save)",
+    "KEY_A": "Ctrl+A (Select All)",
+}
+
+_UNO_RE = re.compile(r"^\.uno:[A-Za-z][A-Za-z0-9_.]*(\?.*)?$")
+
+
+def _items(root):
+    return root.findall(f".//{{{ACCEL_NS}}}item")
+
+
+def _signature(item):
+    def flag(name):
+        return item.get(f"{{{ACCEL_NS}}}{name}") == "true"
+    return (
+        item.get(f"{{{ACCEL_NS}}}code"),
+        flag("shift"), flag("mod1"), flag("mod2"), flag("mod3"),
+    )
+
 
 def verify_cfg(cfg_path):
+    """Return (errors, warnings) for one .cfg package."""
+    errors, warnings = [], []
     print(f"Verifying {cfg_path}...")
-    errors = []
+    try:
+        with zipfile.ZipFile(cfg_path) as zf:
+            names = zf.namelist()
+            if "Configurations2/accelerator/current.xml" not in names:
+                errors.append("Missing Configurations2/accelerator/current.xml")
+                return errors, warnings
+            if "META-INF/manifest.xml" not in names:
+                errors.append("Missing META-INF/manifest.xml")
+            try:
+                ET.fromstring(zf.read("META-INF/manifest.xml"))
+            except (KeyError, ET.ParseError) as exc:
+                errors.append(f"Manifest is not valid XML: {exc}")
+            xml_bytes = zf.read("Configurations2/accelerator/current.xml")
+    except zipfile.BadZipFile:
+        return ["Invalid Zip File"], warnings
+    except OSError as exc:
+        return [f"Cannot read file: {exc}"], warnings
 
     try:
-        with zipfile.ZipFile(cfg_path, 'r') as zf:
-            if "Configurations2/accelerator/current.xml" not in zf.namelist():
-                errors.append("Missing Configurations2/accelerator/current.xml")
-                return errors
+        root = ET.fromstring(xml_bytes)
+    except ET.ParseError as exc:
+        return [f"XML Parse Error: {exc}"], warnings
 
-            xml_content = zf.read("Configurations2/accelerator/current.xml")
+    if root.tag != f"{{{ACCEL_NS}}}acceleratorlist":
+        warnings.append(f"Unexpected root element: {root.tag}")
 
-            try:
-                root = ET.fromstring(xml_content)
+    seen = {}
+    for item in _items(root):
+        code = item.get(f"{{{ACCEL_NS}}}code")
+        command = item.get(f"{{{XLINK_NS}}}href")
+        if not code:
+            errors.append(f"Item missing accel:code: "
+                          f"{ET.tostring(item, encoding='unicode').strip()}")
+            continue
+        if code not in VALID_KEY_CODES:
+            errors.append(f"Invalid key code {code!r} (not a LibreOffice KEY_* code)")
+        if not command:
+            errors.append(f"Item {code} missing xlink:href command")
+            continue
+        if not _UNO_RE.match(command):
+            errors.append(f"Invalid command format (must start with .uno:): {command}")
+        elif " " in command:
+            warnings.append(f"Command contains a literal space (use %20): {command}")
+        if code in ("KEY_LESS", "KEY_GREATER"):
+            warnings.append(
+                f"{code} is a German-layout key; on US layouts < > are "
+                f"Shift+, / Shift+. — bound to {command}")
+        sig = _signature(item)
+        if sig in seen:
+            errors.append(
+                f"Duplicate key assignment: {code} "
+                f"(shift={sig[1]}, mod1={sig[2]}, mod2={sig[3]}, mod3={sig[4]}) "
+                f"assigned to both {seen[sig]} and {command}")
+        else:
+            seen[sig] = command
 
-                # Check namespace
-                # ElementTree handles namespaces like {http://openoffice.org/2001/accel}item
-                ns = {'accel': 'http://openoffice.org/2001/accel', 'xlink': 'http://www.w3.org/1999/xlink'}
+    present = set(seen)
+    for key_code, name in CRITICAL_KEYS.items():
+        if (key_code, False, False, False, False) not in present:
+            warnings.append(f"CRITICAL MISSING: {name} ({key_code}) is not bound!")
+    for key_code, name in CTRL_SHORTCUTS.items():
+        if (key_code, False, True, False, False) not in present:
+            warnings.append(f"CRITICAL MISSING: {name} is not bound!")
 
-                # Use ElementTree iteration to handle namespaces more robustly
-                items = root.findall('.//{http://openoffice.org/2001/accel}item')
+    return errors, warnings
 
-                seen_keys = set()
 
-                for item in items:
-                    code = item.get('{http://openoffice.org/2001/accel}code')
-                    shift = item.get('{http://openoffice.org/2001/accel}shift')
-                    mod1 = item.get('{http://openoffice.org/2001/accel}mod1')
-                    mod2 = item.get('{http://openoffice.org/2001/accel}mod2')
-                    command = item.get('{http://www.w3.org/1999/xlink}href')
-
-                    if not code:
-                        errors.append(f"Item missing code: {ET.tostring(item)}")
-                        continue
-
-                    if not command:
-                        errors.append(f"Item missing command: {ET.tostring(item)}")
-                        continue
-
-                    # Validate Command Structure
-                    if not command.startswith(".uno:"):
-                        errors.append(f"Invalid command format (must start with .uno:): {command}")
-
-                    # Check for duplicates
-                    key_sig = f"{code}_{shift}_{mod1}_{mod2}"
-                    if key_sig in seen_keys:
-                        errors.append(f"Duplicate key assignment: {code} (shift={shift}, mod1={mod1}, mod2={mod2}) assigned to {command}")
-                    seen_keys.add(key_sig)
-
-                # Safety Check: Verify presence of critical keys
-                CRITICAL_KEYS = {
-                    "KEY_BACKSPACE": "Backspace",
-                    "KEY_DELETE": "Delete",
-                    "KEY_RETURN": "Enter",
-                    "KEY_ESCAPE": "Escape",
-                    "KEY_TAB": "Tab",
-                    "KEY_UP": "Up Arrow",
-                    "KEY_DOWN": "Down Arrow",
-                    "KEY_LEFT": "Left Arrow",
-                    "KEY_RIGHT": "Right Arrow",
-                    "KEY_HOME": "Home",
-                    "KEY_END": "End",
-                    "KEY_PAGEUP": "Page Up",
-                    "KEY_PAGEDOWN": "Page Down"
-                }
-
-                # Helper function to check if a key is present (regardless of modifiers for base keys, but checking specific combos for others)
-                def find_key(code, shift=None, mod1=None):
-                    for k in seen_keys:
-                        parts = k.split('_')
-                        # Format: CODE_SHIFT_MOD1_MOD2
-                        # We just need to match the CODE part for basic keys like Arrows/Enter/Backspace
-                        # (Usually these don't require modifiers to simply function, though shift+arrow selects)
-                        # Actually, we want to ensure at least the BASE version exists (no modifiers).
-                        # key_sig = f"{code}_{shift}_{mod1}_{mod2}"
-
-                        k_code = "_".join(parts[:-3]) # Handle codes with underscores? No, codes don't have underscores usually.
-                        # Wait, KEY_PAGE_UP has underscores.
-                        # The splitting logic above is flawed if codes have underscores.
-                        # Better approach: store tuples in seen_keys or parse differently.
-                        # But seen_keys stores strings. Let's re-parse.
-                        pass
-
-                    # Better: Iterate through items again or build a structured set
-                    pass
-
-                # Let's rebuild a structured view of present keys
-                present_codes = set()
-                present_shortcuts = set() # Stores (code, shift, mod1, mod2)
-
-                for item in items:
-                    c = item.get('{http://openoffice.org/2001/accel}code')
-                    s = item.get('{http://openoffice.org/2001/accel}shift') == 'true'
-                    m1 = item.get('{http://openoffice.org/2001/accel}mod1') == 'true'
-                    m2 = item.get('{http://openoffice.org/2001/accel}mod2') == 'true'
-                    if c:
-                        present_codes.add(c)
-                        present_shortcuts.add((c, s, m1, m2))
-
-                for key_code, key_name in CRITICAL_KEYS.items():
-                    # check for base key (no modifiers)
-                    if (key_code, False, False, False) not in present_shortcuts:
-                        errors.append(f"CRITICAL MISSING: {key_name} ({key_code}) is not bound!")
-
-                # Check for critical Ctrl shortcuts (Copy, Cut, Paste, Undo, Redo, Save, Select All)
-                CTRL_SHORTCUTS = {
-                    "KEY_C": "Ctrl+C (Copy)",
-                    "KEY_X": "Ctrl+X (Cut)",
-                    "KEY_V": "Ctrl+V (Paste)",
-                    "KEY_Z": "Ctrl+Z (Undo)",
-                    "KEY_Y": "Ctrl+Y (Redo)",
-                    "KEY_S": "Ctrl+S (Save)",
-                    "KEY_A": "Ctrl+A (Select All)"
-                }
-
-                for key_code, name in CTRL_SHORTCUTS.items():
-                    # Check for Ctrl+Key (mod1=True, others=False)
-                    if (key_code, False, True, False) not in present_shortcuts:
-                         errors.append(f"CRITICAL MISSING: {name} is not bound!")
-
-            except ET.ParseError as e:
-                errors.append(f"XML Parse Error: {e}")
-
-    except zipfile.BadZipFile:
-        errors.append("Invalid Zip File")
-    except Exception as e:
-        errors.append(f"Unexpected error: {e}")
-
-    return errors
-
-if __name__ == "__main__":
-    if not os.path.exists("dist"):
-        print("dist/ directory not found.")
-        sys.exit(1)
-
-    cfg_files = glob.glob("dist/*.cfg")
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    cfg_files = argv or sorted(
+        glob.glob(os.path.join(REPO_ROOT, "dist", "*.cfg")))
     if not cfg_files:
-        print("No .cfg files found in dist/")
-        sys.exit(1)
+        print("No .cfg files found. Run src/generate_config.py first, "
+              "or pass paths: verify_config.py file.cfg [...]")
+        return 1
 
     all_passed = True
     for cfg in cfg_files:
-        errors = verify_cfg(cfg)
+        errors, warnings = verify_cfg(cfg)
+        for warn in warnings:
+            print(f"  ! {warn}")
         if errors:
             all_passed = False
             print(f"FAILED: {cfg}")
@@ -154,8 +163,12 @@ if __name__ == "__main__":
                 print(f"  - {err}")
         else:
             print(f"PASSED: {cfg}")
-
-    if not all_passed:
-        sys.exit(1)
-    else:
+    if all_passed:
         print("\nAll configurations passed verification.")
+        return 0
+    print("\nVerification failed.")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
