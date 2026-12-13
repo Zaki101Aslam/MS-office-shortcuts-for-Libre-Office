@@ -16,14 +16,13 @@ Checks (errors fail the run; warnings are printed but pass):
 
 Exit code 0 = all packages valid, 1 = at least one error.
 """
-import glob
-import os
 import re
 import sys
 import zipfile
+from pathlib import Path
 import xml.etree.ElementTree as ET
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from generate_config import VALID_KEY_CODES, REPO_ROOT  # noqa: E402
 
 ACCEL_NS = "http://openoffice.org/2001/accel"
@@ -144,8 +143,8 @@ def verify_cfg(cfg_path):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    cfg_files = argv or sorted(
-        glob.glob(os.path.join(REPO_ROOT, "dist", "*.cfg")))
+    cfg_files = argv or [str(p) for p in
+                         sorted(REPO_ROOT.glob("dist/*.cfg"))]
     if not cfg_files:
         print("No .cfg files found. Run src/generate_config.py first, "
               "or pass paths: verify_config.py file.cfg [...]")

@@ -1,20 +1,29 @@
 """Shared helpers for the GUI verification scripts.
 
 These scripts drive a real LibreOffice instance with pyautogui, so they
-need a graphical desktop, LibreOffice in PATH, and:
+need a graphical desktop session (they will not work headless/SSH), the
+LibreOffice binary discoverable (PATH or the standard install location
+for the OS), and:
     pip install -r requirements.txt
 """
-import os
+import platform
 import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 # Sibling imports (from test_utils import ...) must work from any cwd.
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TEST_DIR = os.path.join(REPO_ROOT, "test-output")
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TEST_DIR = REPO_ROOT / "test-output"
+
+# pyautogui key name for LibreOffice's mod1 ("primary" shortcut key):
+# Ctrl on Windows/Linux and inside LibreOffice on macOS (mod1 *is* Cmd
+# there, but pyautogui's "command" keypress is what LibreOffice sees as
+# mod1). On macOS we send "command" so ⌘S/⌘Z/... fire the bindings.
+PRIMARY_KEY = "command" if sys.platform == "darwin" else "ctrl"
 
 
 def check_deps():
@@ -28,17 +37,40 @@ def check_deps():
         sys.exit(1)
 
 
+def _candidate_executables():
+    """Yield likely LibreOffice binary paths for the current OS."""
+    system = sys.platform
+    if system == "win32":
+        for env in ("ProgramFiles", "ProgramFiles(x86)"):
+            base = Path(__import__("os").environ.get(env, ""))
+            if str(base):
+                yield base / "LibreOffice" / "program" / "soffice.exe"
+        yield Path(r"C:\Program Files\LibreOffice\program\soffice.exe")
+        yield Path(r"C:\Program Files (x86)\LibreOffice\program\soffice.exe")
+    elif system == "darwin":
+        yield Path("/Applications/LibreOffice.app/Contents/MacOS/soffice")
+        yield Path.home() / "Applications/LibreOffice.app/Contents/MacOS/soffice"
+    else:  # Linux and others: rely on PATH.
+        return
+
+
 def get_executable():
-    executable = shutil.which("libreoffice") or shutil.which("soffice")
-    if not executable:
-        print("Error: LibreOffice executable not found in PATH.")
-        sys.exit(1)
-    return executable
+    found = (shutil.which("libreoffice") or shutil.which("soffice")
+             or shutil.which("soffice.exe"))
+    if found:
+        return found
+    for candidate in _candidate_executables():
+        if candidate.is_file():
+            return str(candidate)
+    print("Error: LibreOffice executable not found.")
+    print("Install LibreOffice, or put soffice/libreoffice on PATH "
+          f"(checked: PATH, standard {platform.system()} locations).")
+    sys.exit(1)
 
 
 def test_output_path(name):
-    os.makedirs(TEST_DIR, exist_ok=True)
-    return os.path.join(TEST_DIR, name)
+    TEST_DIR.mkdir(parents=True, exist_ok=True)
+    return str(TEST_DIR / name)
 
 
 def launch_app(app_type):
@@ -52,7 +84,13 @@ def launch_app(app_type):
         [executable, f"--{app_type}", "--nologo", "--nodefault"])
     print("Waiting 10 seconds for LibreOffice to load...")
     time.sleep(10)
-    screen_width, screen_height = pyautogui.size()
+    try:
+        screen_width, screen_height = pyautogui.size()
+    except Exception as exc:  # headless / no DISPLAY
+        proc.terminate()
+        print(f"Error: no graphical display available ({exc}). "
+              "Run this on a desktop session.")
+        sys.exit(1)
     pyautogui.click(screen_width // 2, screen_height // 2)
     time.sleep(1)
     return proc
@@ -62,9 +100,9 @@ def save_and_close(output_file, proc):
     import pyautogui
 
     print(f"Saving to {output_file}...")
-    if os.path.exists(output_file):
-        os.remove(output_file)
-    pyautogui.hotkey("ctrl", "s")
+    if Path(output_file).exists():
+        Path(output_file).unlink()
+    pyautogui.hotkey(PRIMARY_KEY, "s")
     time.sleep(2)
     pyautogui.write(output_file, interval=0.1)
     time.sleep(1)
@@ -73,11 +111,11 @@ def save_and_close(output_file, proc):
     pyautogui.press("enter")  # confirm overwrite, if asked
     time.sleep(1)
     print("Closing LibreOffice...")
-    pyautogui.hotkey("ctrl", "q")
+    pyautogui.hotkey(PRIMARY_KEY, "q")
     time.sleep(2)
     if proc.poll() is None:
         proc.terminate()
-    if not os.path.exists(output_file):
+    if not Path(output_file).exists():
         print(f"FAILED: Output file {output_file} was not created.")
         sys.exit(1)
     print(f"File {output_file} created successfully.")

@@ -1,10 +1,11 @@
 """GUI verification for Impress shortcuts (drives a real LibreOffice)."""
-import os
 import sys
 import time
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_utils import launch_app, save_and_close, test_output_path  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_utils import (PRIMARY_KEY, launch_app, save_and_close,  # noqa: E402
+                        test_output_path)
 
 import pyautogui
 from odf import draw, teletype
@@ -15,12 +16,12 @@ def verify_impress_gui():
     print("Starting Impress GUI Verification...")
     proc = launch_app("impress")
 
-    print("Test: New Slide (Ctrl+M)")
-    pyautogui.hotkey("ctrl", "m")  # usually starts with 1 slide
+    print("Test: New Slide (primary+M)")
+    pyautogui.hotkey(PRIMARY_KEY, "m")  # usually starts with 1 slide
     time.sleep(1)
 
-    print("Test: Duplicate Slide (Ctrl+Shift+D)")
-    pyautogui.hotkey("ctrl", "shift", "d")
+    print("Test: Duplicate Slide (primary+Shift+D)")
+    pyautogui.hotkey(PRIMARY_KEY, "shift", "d")
     time.sleep(1)
 
     print("Test: Type Text on Slide 3")
@@ -39,7 +40,7 @@ def verify_impress_gui():
 
     if len(slides) < 3:
         print(f"FAILURE: Expected at least 3 slides, got {len(slides)}. "
-              "(Ctrl+M or Ctrl+Shift+D failed)")
+              "(New Slide or Duplicate Slide failed)")
         sys.exit(1)
 
     slide_text = ""

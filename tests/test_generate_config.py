@@ -1,16 +1,16 @@
 """Unit tests for the shortcut generator and verifier (stdlib only).
 
 Run:  python3 -m unittest discover -s tests -v
+      py -3 -m unittest discover -s tests -v   (Windows)
 """
-import os
-import sys
 import tempfile
+import sys
 import unittest
 import zipfile
+from pathlib import Path
 import xml.etree.ElementTree as ET
 
-sys.path.insert(0, os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import generate_config as gen  # noqa: E402
 import verify_config as ver  # noqa: E402
@@ -98,24 +98,47 @@ class XmlGenerationTests(unittest.TestCase):
         self.assertIn('accel:mod3="true"', xml_text)
 
 
+class PlatformTests(unittest.TestCase):
+    """Packages must be identical on Windows, macOS, and Linux."""
+
+    def test_zip_entries_use_forward_slashes_and_lf_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "a.cfg"
+            gen.generate_package(
+                gen.repo_path(gen.APPS["calc"][0]), out,
+                gen.repo_path(gen.APPS["calc"][1]))
+            with zipfile.ZipFile(out) as zf:
+                for info in zf.infolist():
+                    self.assertNotIn("\\", info.filename)
+                    self.assertEqual(info.create_system, 0)
+                    data = zf.read(info.filename)
+                    self.assertNotIn(b"\r\n", data)
+                    self.assertNotIn(b"\r", data)
+
+    def test_repo_paths_are_native(self):
+        for mapping_rel, defaults_rel, out_rel in gen.APPS.values():
+            for rel in (mapping_rel, defaults_rel, out_rel):
+                self.assertIsInstance(rel, Path)
+                self.assertFalse(rel.is_absolute())
+        self.assertTrue(gen.repo_path("mappings", "calc.json").exists())
+
+
 class PackageTests(unittest.TestCase):
     def test_package_contents_and_reproducibility(self):
         with tempfile.TemporaryDirectory() as tmp:
-            src = os.path.join(tmp, "m.json")
+            tmp = Path(tmp)
+            src = tmp / "m.json"
             import json
-            with open(src, "w") as fh:
+            # newline="\n" keeps this fixture identical on Windows too.
+            with open(src, "w", encoding="utf-8", newline="\n") as fh:
                 json.dump([{"command_name": "Save",
                             "uno_command": ".uno:Save",
                             "ms_shortcut": "Ctrl+S"}], fh)
-            out1 = os.path.join(tmp, "a.cfg")
-            out2 = os.path.join(tmp, "b.cfg")
+            out1 = tmp / "a.cfg"
+            out2 = tmp / "b.cfg"
             gen.generate_package(src, out1)
             gen.generate_package(src, out2)
-            with open(out1, "rb") as fh:
-                bytes1 = fh.read()
-            with open(out2, "rb") as fh:
-                bytes2 = fh.read()
-            self.assertEqual(bytes1, bytes2)  # reproducible
+            self.assertEqual(out1.read_bytes(), out2.read_bytes())
             with zipfile.ZipFile(out1) as zf:
                 self.assertNotIn("mimetype", zf.namelist())
                 self.assertIn("META-INF/manifest.xml", zf.namelist())
@@ -156,7 +179,7 @@ class ShippedMappingsTests(unittest.TestCase):
 
 class VerifierTests(unittest.TestCase):
     def _write_cfg(self, tmp, xml_text, manifest=True):
-        path = os.path.join(tmp, "t.cfg")
+        path = Path(tmp) / "t.cfg"
         with zipfile.ZipFile(path, "w") as zf:
             zf.writestr("Configurations2/accelerator/current.xml", xml_text)
             if manifest:

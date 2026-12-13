@@ -1,10 +1,11 @@
 """GUI verification for Calc shortcuts (drives a real LibreOffice)."""
-import os
 import sys
 import time
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_utils import launch_app, save_and_close, test_output_path  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_utils import (PRIMARY_KEY, launch_app, save_and_close,  # noqa: E402
+                        test_output_path)
 
 import pyautogui
 from odf import table, teletype
@@ -51,7 +52,7 @@ def verify_calc_gui():
     pyautogui.press("right")  # B2
     time.sleep(0.5)
 
-    print("Test: Fill Down (Ctrl+D)")
+    print("Test: Fill Down (primary+D)")
     pyautogui.write("FillSource", interval=0.1)
     pyautogui.press("enter")  # B3
     time.sleep(0.5)
@@ -59,7 +60,7 @@ def verify_calc_gui():
     time.sleep(0.5)
     pyautogui.hotkey("shift", "down")  # select B2:B3
     time.sleep(0.5)
-    pyautogui.hotkey("ctrl", "d")
+    pyautogui.hotkey(PRIMARY_KEY, "d")
     time.sleep(0.5)
 
     print("Test: New Sheet (Shift+F11)")

@@ -4,12 +4,18 @@ Each .cfg is a zip holding Configurations2/accelerator/current.xml plus a
 META-INF/manifest.xml (the same shape LibreOffice writes for its own UI
 configuration packages). The zip has no mimetype entry: the configuration
 loader keys off the manifest, and LibreOffice's own exports have none.
+
+The package is byte-for-byte identical no matter which OS builds it:
+LF-only XML, explicit ZIP entry names with forward slashes, and fixed
+timestamps/metadata. Run it the same way on Windows, macOS, and Linux:
+    python src/generate_config.py
+    py -3 src/generate_config.py        # Windows Python launcher
 """
 import argparse
 import json
-import os
 import sys
 import zipfile
+from pathlib import Path
 import xml.sax.saxutils
 import xml.etree.ElementTree as ET
 
@@ -128,21 +134,25 @@ MODIFIER_ALIASES = {
 }
 
 # Which app a mappings/<stem>.json and defaults/<stem>.json belong to.
+# Path objects (not "a/b" strings) so separators are correct on Windows too.
 APPS = {
-    "writer": ("mappings/writer.json", "defaults/writer.json",
-               "dist/Word_Shortcuts_for_Writer.cfg"),
-    "calc": ("mappings/calc.json", "defaults/calc.json",
-             "dist/Excel_Shortcuts_for_Calc.cfg"),
-    "impress": ("mappings/impress.json", "defaults/impress.json",
-                "dist/PowerPoint_Shortcuts_for_Impress.cfg"),
+    "writer": (Path("mappings") / "writer.json",
+               Path("defaults") / "writer.json",
+               Path("dist") / "Word_Shortcuts_for_Writer.cfg"),
+    "calc": (Path("mappings") / "calc.json",
+             Path("defaults") / "calc.json",
+             Path("dist") / "Excel_Shortcuts_for_Calc.cfg"),
+    "impress": (Path("mappings") / "impress.json",
+                Path("defaults") / "impress.json",
+                Path("dist") / "PowerPoint_Shortcuts_for_Impress.cfg"),
 }
 
-# Repo root = parent of src/ (so scripts work from any cwd).
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Repo root = parent of src/ (so scripts work from any cwd, on any OS).
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def repo_path(*parts):
-    return os.path.join(REPO_ROOT, *parts)
+    return REPO_ROOT.joinpath(*parts)
 
 
 _KEY_ALIASES = {
@@ -236,6 +246,7 @@ def _escape(value):
 
 
 def create_xml(mappings):
+    # "\n".join below keeps LF endings even on Windows (no text-mode open).
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<!DOCTYPE accel:acceleratorlist PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "accelerator.dtd">',
@@ -282,7 +293,9 @@ def create_manifest():
 
 
 def load_mappings(path):
-    with open(path, encoding="utf-8") as fh:
+    # utf-8-sig tolerates a BOM some Windows editors add; newline=None is
+    # fine for reading (universal newlines), writes pin LF explicitly.
+    with open(path, encoding="utf-8-sig") as fh:
         data = json.load(fh)
     if not isinstance(data, list):
         raise ValueError(f"{path}: expected a JSON list of mappings")
@@ -311,11 +324,14 @@ def merge_mappings(custom, defaults):
 
 
 def generate_package(json_path, output_path, defaults_path=None):
+    json_path = Path(json_path)
+    output_path = Path(output_path)
+    defaults_path = Path(defaults_path) if defaults_path else None
     print(f"Reading {json_path}...")
     custom = load_mappings(json_path)
     defaults = None
     if defaults_path:
-        if os.path.exists(defaults_path):
+        if defaults_path.exists():
             print(f"Reading defaults from {defaults_path}...")
             defaults = load_mappings(defaults_path)
         else:
@@ -326,24 +342,56 @@ def generate_package(json_path, output_path, defaults_path=None):
     # Fail fast on malformed XML instead of shipping a broken .cfg.
     ET.fromstring(xml_content)
 
-    out_dir = os.path.dirname(os.path.abspath(output_path))
-    os.makedirs(out_dir, exist_ok=True)
-    with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        # Fixed timestamps keep rebuilds byte-for-byte reproducible.
-        for name, data in (
-            ("Configurations2/accelerator/current.xml", xml_content),
-            ("META-INF/manifest.xml", create_manifest()),
-        ):
-            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_DEFLATED
-            zf.writestr(info, data)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    _write_package_zip(output_path, [
+        ("Configurations2/accelerator/current.xml", xml_content),
+        ("META-INF/manifest.xml", create_manifest()),
+    ])
     print(f"Generated {output_path}")
+
+
+def _write_package_zip(output_path, entries):
+    """Write a deterministic zip: fixed timestamps, store-only entries
+    (no compression variance across zlib builds), create_system=0 and
+    external_attr=0 so bytes are identical on Windows/macOS/Linux.
+    Entry names use "/" per the ZIP spec regardless of host separator."""
+    import struct
+    import zlib
+
+    dos_time = 0
+    dos_date = (1980 - 1980) << 9 | 1 << 5 | 1  # 1980-01-01
+    central = []
+    with open(output_path, "wb") as fh:
+        for name, text in entries:
+            data = text.encode("utf-8")
+            name_bytes = name.encode("utf-8")
+            crc = zlib.crc32(data) & 0xFFFFFFFF
+            offset = fh.tell()
+            fh.write(struct.pack(
+                "<IHHHHHIIIHH",
+                0x04034B50, 20, 0x0800, 0, dos_time, dos_date,
+                crc, len(data), len(data), len(name_bytes), 0))
+            fh.write(name_bytes)
+            fh.write(data)
+            central.append((name_bytes, crc, len(data), offset))
+        cd_start = fh.tell()
+        for name_bytes, crc, size, offset in central:
+            fh.write(struct.pack(
+                "<IHHHHHHIIIHHHHHII",
+                0x02014B50, 20, 20, 0x0800, 0, dos_time, dos_date,
+                crc, size, size, len(name_bytes), 0, 0, 0, 0, 0, offset))
+            fh.write(name_bytes)
+        cd_size = fh.tell() - cd_start
+        fh.write(struct.pack(
+            "<IHHHHIIH",
+            0x06054B50, 0, 0, len(central), len(central),
+            cd_size, cd_start, 0))
 
 
 def build_all():
     for stem, (mapping_rel, defaults_rel, out_rel) in APPS.items():
         mapping_path = repo_path(mapping_rel)
-        if not os.path.exists(mapping_path):
+        if not mapping_path.exists():
             print(f"Warning: missing {mapping_path}, skipping {stem}",
                   file=sys.stderr)
             continue
@@ -370,7 +418,7 @@ def interactive_mode():
     filepath, def_path, out_path = files[stem]
     app_name = stem.capitalize()
 
-    if not os.path.exists(filepath):
+    if not Path(filepath).exists():
         print(f"Mapping file {filepath} not found.")
         return
 
@@ -387,8 +435,11 @@ def interactive_mode():
         if opt == "Q":
             break
         elif opt == "S":
-            with open(filepath, "w", encoding="utf-8") as fh:
-                json.dump(mappings, fh, indent=4)
+            # newline="\n" pins LF endings; Windows text mode would
+            # otherwise rewrite them to CRLF.
+            with open(filepath, "w", encoding="utf-8", newline="\n") as fh:
+                json.dump(mappings, fh, indent=4, ensure_ascii=False)
+                fh.write("\n")
             print("Saved mappings.")
             gen = input("Generate .cfg file now? (Y/n): ").strip().upper()
             if gen != "N":
@@ -423,7 +474,7 @@ def interactive_mode():
 
 def _default_pair_for(map_path):
     """mappings/<stem>.json -> (defaults/<stem>.json, dist/<App>.cfg)."""
-    stem = os.path.splitext(os.path.basename(map_path))[0]
+    stem = Path(map_path).stem
     if stem in APPS:
         _, defaults_rel, out_rel = APPS[stem]
         return repo_path(defaults_rel), repo_path(out_rel)
@@ -454,7 +505,7 @@ if __name__ == "__main__":
             out_path = out_path or paired_out
         if not out_path:
             parser.error("--out is required when --map is not one of "
-                         "mappings/{writer,calc,impress}.json")
+                         "writer.json, calc.json, impress.json")
         try:
             generate_package(args.map, out_path, defaults_path)
         except (OSError, ValueError, KeyError) as exc:

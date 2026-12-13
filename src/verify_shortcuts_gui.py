@@ -3,14 +3,15 @@
 Drives a real LibreOffice Writer instance with pyautogui and verifies the
 resulting document. See test_utils.py for prerequisites.
 """
-import os
-import shutil
-import subprocess
 import sys
 import time
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_utils import check_deps, get_executable, test_output_path  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_utils import (PRIMARY_KEY, check_deps, get_executable,  # noqa: E402
+                        test_output_path)
+
+import subprocess
 
 
 def verify_shortcuts_gui():
@@ -24,12 +25,17 @@ def verify_shortcuts_gui():
     print("Please do not touch anything until it finishes.")
 
     print("\nLaunching LibreOffice Writer...")
-    executable = shutil.which("libreoffice") or shutil.which("soffice") \
-        or get_executable()
+    executable = get_executable()
     proc = subprocess.Popen([executable, "--writer", "--nologo", "--nodefault"])
     print("Waiting 10 seconds for LibreOffice to load...")
     time.sleep(10)
-    screen_width, screen_height = pyautogui.size()
+    try:
+        screen_width, screen_height = pyautogui.size()
+    except Exception as exc:  # headless / no DISPLAY
+        proc.terminate()
+        print(f"Error: no graphical display available ({exc}). "
+              "Run this on a desktop session.")
+        sys.exit(1)
     pyautogui.click(screen_width // 2, screen_height // 2)
     time.sleep(1)
 
@@ -68,11 +74,11 @@ def verify_shortcuts_gui():
     pyautogui.press("enter")
     time.sleep(0.5)
 
-    # Test 4: Selection (Ctrl+Shift+Left) replaces word => "Replaced"
-    print("Running Test 4: Selection (Ctrl+Shift+Left)...")
+    # Test 4: Selection (primary+Shift+Left) replaces word => "Replaced"
+    print("Running Test 4: Selection (primary+Shift+Left)...")
     pyautogui.write("SelectWord", interval=0.1)
     time.sleep(0.5)
-    pyautogui.hotkey("ctrl", "shift", "left")
+    pyautogui.hotkey(PRIMARY_KEY, "shift", "left")
     time.sleep(0.5)
     pyautogui.write("Replaced", interval=0.1)
     time.sleep(0.5)
@@ -80,9 +86,9 @@ def verify_shortcuts_gui():
 
     print("Saving test results...")
     output_file = test_output_path("test_result.odt")
-    if os.path.exists(output_file):
-        os.remove(output_file)
-    pyautogui.hotkey("ctrl", "s")
+    if Path(output_file).exists():
+        Path(output_file).unlink()
+    pyautogui.hotkey(PRIMARY_KEY, "s")
     time.sleep(2)
     pyautogui.write(output_file, interval=0.1)
     time.sleep(1)
@@ -92,13 +98,13 @@ def verify_shortcuts_gui():
     time.sleep(1)
 
     print("Closing LibreOffice...")
-    pyautogui.hotkey("ctrl", "q")
+    pyautogui.hotkey(PRIMARY_KEY, "q")
     time.sleep(2)
     if proc.poll() is None:
         proc.terminate()
 
     print("\nVerifying Document Content...")
-    if not os.path.exists(output_file):
+    if not Path(output_file).exists():
         print(f"FAILED: Output file {output_file} was not created.")
         sys.exit(1)
 

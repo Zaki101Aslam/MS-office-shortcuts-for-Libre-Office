@@ -1,10 +1,11 @@
 """GUI verification for Writer shortcuts (drives a real LibreOffice)."""
-import os
 import sys
 import time
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_utils import launch_app, save_and_close, test_output_path  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_utils import (PRIMARY_KEY, launch_app, save_and_close,  # noqa: E402
+                        test_output_path)
 
 import pyautogui
 from odf import teletype, text
@@ -24,33 +25,33 @@ def verify_writer_gui():
     pyautogui.write("Pass", interval=0.1)
     pyautogui.press("enter")
 
-    print("Test: Styles (Ctrl+1 Heading 1)")
+    print("Test: Styles (primary+1 Heading 1)")
     pyautogui.write("HeadingText", interval=0.1)
-    pyautogui.hotkey("ctrl", "1")  # Heading 1
+    pyautogui.hotkey(PRIMARY_KEY, "1")  # Heading 1
     pyautogui.press("enter")
 
-    print("Test: Undo/Redo (Ctrl+Z/Y)")
+    print("Test: Undo/Redo (primary+Z/Y)")
     pyautogui.write("Mistake", interval=0.1)
     time.sleep(0.5)
-    pyautogui.hotkey("ctrl", "z")  # Undo "Mistake"
+    pyautogui.hotkey(PRIMARY_KEY, "z")  # Undo "Mistake"
     time.sleep(0.5)
     pyautogui.write("Correct", interval=0.1)
     pyautogui.press("enter")
 
-    print("Test: Selection (Ctrl+Shift+Left) & Delete")
+    print("Test: Selection (primary+Shift+Left) & Delete")
     pyautogui.write("DelWord", interval=0.1)
     time.sleep(0.5)
-    pyautogui.hotkey("ctrl", "shift", "left")
+    pyautogui.hotkey(PRIMARY_KEY, "shift", "left")
     time.sleep(0.5)
     pyautogui.press("delete")
     time.sleep(0.5)
     pyautogui.write("Gone", interval=0.1)
     pyautogui.press("enter")
 
-    print("Test: Bold (Ctrl+B)")
-    pyautogui.hotkey("ctrl", "b")
+    print("Test: Bold (primary+B)")
+    pyautogui.hotkey(PRIMARY_KEY, "b")
     pyautogui.write("BoldText", interval=0.1)
-    pyautogui.hotkey("ctrl", "b")  # Toggle off
+    pyautogui.hotkey(PRIMARY_KEY, "b")  # Toggle off
     pyautogui.press("enter")
 
     output_file = test_output_path("test_writer.odt")

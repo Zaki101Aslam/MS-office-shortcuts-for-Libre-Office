@@ -21,10 +21,13 @@ from the JSON in [`mappings/`](mappings/), never hand-edited):
 4. Click **Load…** (right side), pick the `.cfg`, click **Open**.
 5. Verify the list looks right and click **OK**.
 
-> **macOS:** these configs bind `Ctrl+…` to mod1, which is ⌘ (Command) on
-> macOS — so Office muscle memory lands on the key Mac users already use.
-> If you want literal Ctrl bindings instead, see "Shortcut syntax" (`Cmd+…`
-> emits mod3).
+> **Platforms:** the same `.cfg` files work on Windows, macOS, and Linux —
+> LibreOffice accelerator configs are cross-platform. Modifiers map as:
+> `mod1` = Ctrl on Windows/Linux, ⌘ Command on macOS; `mod2` = Alt on
+> Windows/Linux, Option on macOS; `mod3` = Win key on Windows, Ctrl on
+> macOS. So the Office `Ctrl+…` habits below land on ⌘S/⌘Z/… on a Mac,
+> exactly where Mac Office users expect them. Function keys (F5–F12) may
+> need the Fn key on Mac laptop keyboards — that's macOS, not LibreOffice.
 
 ## Shortcut syntax
 
@@ -212,30 +215,36 @@ in their files.
 
 ## Customize
 
+Works the same on Windows, macOS, and Linux (Python 3.10+; on Windows use
+`py -3` if `python` isn't on PATH):
+
 ```bash
 git clone https://github.com/Zaki101Aslam/MS-office-shortcuts-for-Libre-Office
 cd MS-office-shortcuts-for-Libre-Office
+python src/generate_config.py
 ```
 
 Build everything (no arguments), one app, or a single file. Defaults are
-auto-paired from `mappings/<app>.json`:
+auto-paired from `mappings/<app>.json`. `--out` takes a normal OS path:
 
 ```bash
-python3 src/generate_config.py                      # all three apps -> dist/
-python3 src/generate_config.py --app writer         # just Writer
-python3 src/generate_config.py --map mappings/calc.json --out /tmp/Calc.cfg
-python3 src/generate_config.py --interactive        # menu: edit/add/save
+python src/generate_config.py                                   # all -> dist/
+python src/generate_config.py --app writer                      # just Writer
+python src/generate_config.py --map mappings/calc.json --out Calc.cfg
+python src/generate_config.py --interactive                     # menu: edit/add/save
 ```
 
-Rebuilds are byte-for-byte reproducible, and `dist/` is committed so you can
-download a `.cfg` without cloning. CI fails if `dist/` is stale.
+Rebuilds are byte-for-byte reproducible on every OS (LF-only XML, fixed zip
+metadata), and `dist/` is committed so you can download a `.cfg` without
+cloning. CI runs tests → generate → verify on Ubuntu, Windows, and macOS and
+fails if `dist/` is stale on any of them.
 
 ## Verify
 
 ```bash
-python3 -m unittest discover -s tests -v   # parser/generator unit tests
-python3 src/generate_config.py
-python3 src/verify_config.py                # structure, KEY_* codes, duplicates
+python -m unittest discover -s tests -v   # parser/generator unit tests
+python src/generate_config.py
+python src/verify_config.py                # structure, KEY_* codes, duplicates
 ```
 
 `verify_config.py` checks the zip + manifest, XML validity, that every
@@ -247,14 +256,18 @@ warnings, not failures.
 ### GUI verification (optional, needs a desktop)
 
 The `verify_*_gui.py` scripts drive a real LibreOffice with keystrokes and
-check the saved document. They take over your mouse/keyboard while running.
+check the saved document. They take over your mouse/keyboard while running,
+need a graphical desktop session (not headless/SSH), and find LibreOffice
+on PATH or in its standard install location (`C:\Program Files\LibreOffice`,
+`/Applications/LibreOffice.app`). On macOS they send ⌘ where Windows/Linux
+send Ctrl, matching mod1.
 
 ```bash
 pip install -r requirements.txt   # pyautogui + odfpy
-python3 src/verify_shortcuts_gui.py   # Writer
-python3 src/verify_writer_gui.py
-python3 src/verify_calc_gui.py
-python3 src/verify_impress_gui.py
+python src/verify_shortcuts_gui.py   # Writer
+python src/verify_writer_gui.py
+python src/verify_calc_gui.py
+python src/verify_impress_gui.py
 ```
 
 Test documents land in `test-output/`.
@@ -274,8 +287,9 @@ Test documents land in `test-output/`.
 - **Layouts:** punctuation assumes a US layout. `Ctrl+Shift+<`/`>` in the
   Impress map resolve to the physical `,`/`.` keys (US < and >), which is
   what the verifier's KEY_LESS/KEY_GREATER warning is about.
-- On macOS, `Ctrl+…` entries bind mod1 (⌘). Use `Cmd+…` rows if you want
-  Command-key bindings distinct from Ctrl.
+- Modifiers are LibreOffice's: `Ctrl+…` (mod1) is ⌘ on macOS; use `Cmd+…`
+  rows (mod3 = Ctrl on macOS, Win key on Windows) only if you need bindings
+  distinct from the primary key.
 
 ## Contributing
 
