@@ -198,23 +198,21 @@ def parse_shortcut(shortcut_str):
             continue
         tokens.append(part)
 
-    key = None
+    keys = []
     for token in tokens:
         name = normalize_key_name(token)
         if len(token) == 1 and token.isalpha():
             name = token.upper()  # never alias a one-letter key
         if name in MODIFIER_ALIASES:
             modifiers[MODIFIER_ALIASES[name]] = True
-        elif key is None:
-            key = token
         else:
-            # Two non-modifier keys: keep the last (never occurs in the
-            # shipped mappings).
-            key = token
+            keys.append(token)
 
-    if key is None:
+    if len(keys) != 1:
+        # No key ("Ctrl+") or two keys ("Ctrl+A+B"): refuse rather than
+        # silently keeping the last one.
         return None, modifiers
-    return resolve_key(key, modifiers)
+    return resolve_key(keys[0], modifiers)
 
 
 def resolve_key(token, modifiers):
@@ -245,32 +243,44 @@ def _escape(value):
     return xml.sax.saxutils.escape(value, {'"': "&quot;"})
 
 
-def create_xml(mappings):
+def shortcut_signature(shortcut_str):
+    """(code, shift, mod1, mod2, mod3) for a shortcut, or None."""
+    code, modifiers = parse_shortcut(shortcut_str)
+    if not code:
+        return None
+    return (code, modifiers["shift"], modifiers["mod1"],
+            modifiers["mod2"], modifiers["mod3"])
+
+
+def create_xml(mappings, strict=False):
     # "\n".join below keeps LF endings even on Windows (no text-mode open).
     lines = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<!DOCTYPE accel:acceleratorlist PUBLIC "-//OpenOffice.org//DTD OfficeDocument 1.0//EN" "accelerator.dtd">',
         '<accel:acceleratorlist xmlns:accel="http://openoffice.org/2001/accel" xmlns:xlink="http://www.w3.org/1999/xlink">',
     ]
+    problems = []
+
+    def _report(message):
+        print(message, file=sys.stderr)
+        problems.append(message)
+
     seen = set()
     for mapping in mappings:
         shortcut = mapping["ms_shortcut"]
         command = mapping["uno_command"]
         norm = shortcut.upper().replace(" ", "")
         if norm in BLOCKED_SHORTCUTS:
-            print(f"Skipping blocked system shortcut: {shortcut}",
-                  file=sys.stderr)
+            _report(f"Skipping blocked system shortcut: {shortcut}")
             continue
         code, modifiers = parse_shortcut(shortcut)
         if not code:
-            print(f"Warning: Could not parse key for {shortcut}",
-                  file=sys.stderr)
+            _report(f"Warning: Could not parse key for {shortcut}")
             continue
         signature = (code, modifiers["shift"], modifiers["mod1"],
                      modifiers["mod2"], modifiers["mod3"])
         if signature in seen:
-            print(f"Skipping duplicate shortcut {shortcut} -> {command}",
-                  file=sys.stderr)
+            _report(f"Skipping duplicate shortcut {shortcut} -> {command}")
             continue
         seen.add(signature)
         attrs = [f'accel:code="{_escape(code)}"',
@@ -280,6 +290,9 @@ def create_xml(mappings):
                 attrs.append(f'accel:{mod}="true"')
         lines.append(f' <accel:item {" ".join(attrs)}/>')
     lines.append('</accel:acceleratorlist>')
+    if strict and problems:
+        raise ValueError(f"{len(problems)} problem(s) in mappings:\n"
+                         + "\n".join(problems))
     return "\n".join(lines)
 
 
@@ -300,30 +313,51 @@ def load_mappings(path):
     if not isinstance(data, list):
         raise ValueError(f"{path}: expected a JSON list of mappings")
     for i, row in enumerate(data):
+        if not isinstance(row, dict):
+            raise ValueError(f"{path} row {i + 1}: expected an object")
         for field in ("command_name", "uno_command", "ms_shortcut"):
-            if field not in row:
-                raise ValueError(f"{path} row {i + 1}: missing {field!r}")
+            value = row.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(
+                    f"{path} row {i + 1}: missing or empty {field!r}")
     return data
+
+
+def save_mappings(path, mappings):
+    """Write one mapping per line (the repo format) with LF endings."""
+    lines = ["["]
+    for i, row in enumerate(mappings):
+        comma = "," if i < len(mappings) - 1 else ""
+        lines.append("    " + json.dumps(row, ensure_ascii=False) + comma)
+    lines.append("]")
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8",
+                          newline="\n")
 
 
 def merge_mappings(custom, defaults):
     """Defaults first, then customs; a custom replaces a default bound to
-    the same shortcut. Order is stable for reproducible output."""
-    custom_by_key = {m["ms_shortcut"].upper().replace(" ", ""): m
-                     for m in custom}
+    the same *key* (parsed code+modifiers, so 'Ctrl+Shift+.' overrides a
+    default written 'Ctrl+>'). Unparsable rows never match anything.
+    Order is stable for reproducible output."""
+    custom_by_sig = {}
+    for m in custom:
+        sig = shortcut_signature(m["ms_shortcut"])
+        if sig is not None:
+            custom_by_sig[sig] = m
     merged = []
     for default in defaults or []:
-        key = default["ms_shortcut"].upper().replace(" ", "")
-        if key not in custom_by_key:
-            merged.append(default)
-        else:
+        sig = shortcut_signature(default["ms_shortcut"])
+        if sig is not None and sig in custom_by_sig:
             print(f"Overriding default {default['ms_shortcut']} with custom "
-                  f"{custom_by_key[key]['ms_shortcut']}", file=sys.stderr)
+                  f"{custom_by_sig[sig]['ms_shortcut']}", file=sys.stderr)
+            continue
+        merged.append(default)
     merged.extend(custom)
     return merged
 
 
-def generate_package(json_path, output_path, defaults_path=None):
+def generate_package(json_path, output_path, defaults_path=None,
+                     strict=False):
     json_path = Path(json_path)
     output_path = Path(output_path)
     defaults_path = Path(defaults_path) if defaults_path else None
@@ -338,7 +372,7 @@ def generate_package(json_path, output_path, defaults_path=None):
             print(f"Warning: defaults file not found: {defaults_path}",
                   file=sys.stderr)
     final = merge_mappings(custom, defaults)
-    xml_content = create_xml(final)
+    xml_content = create_xml(final, strict=strict)
     # Fail fast on malformed XML instead of shipping a broken .cfg.
     ET.fromstring(xml_content)
 
@@ -388,18 +422,20 @@ def _write_package_zip(output_path, entries):
             cd_size, cd_start, 0))
 
 
-def build_all():
+def build_all(strict=False):
     for stem, (mapping_rel, defaults_rel, out_rel) in APPS.items():
         mapping_path = repo_path(mapping_rel)
         if not mapping_path.exists():
-            print(f"Warning: missing {mapping_path}, skipping {stem}",
-                  file=sys.stderr)
+            message = f"Warning: missing {mapping_path}, skipping {stem}"
+            if strict:
+                raise ValueError(message)
+            print(message, file=sys.stderr)
             continue
         generate_package(mapping_path, repo_path(out_rel),
-                         repo_path(defaults_rel))
+                         repo_path(defaults_rel), strict=strict)
 
 
-def interactive_mode():
+def interactive_mode(strict=False):
     print("Interactive Mode")
     print("----------------")
     files = {stem: (repo_path(m), repo_path(d), repo_path(o))
@@ -435,15 +471,12 @@ def interactive_mode():
         if opt == "Q":
             break
         elif opt == "S":
-            # newline="\n" pins LF endings; Windows text mode would
-            # otherwise rewrite them to CRLF.
-            with open(filepath, "w", encoding="utf-8", newline="\n") as fh:
-                json.dump(mappings, fh, indent=4, ensure_ascii=False)
-                fh.write("\n")
+            save_mappings(filepath, mappings)
             print("Saved mappings.")
             gen = input("Generate .cfg file now? (Y/n): ").strip().upper()
             if gen != "N":
-                generate_package(filepath, out_path, def_path)
+                generate_package(filepath, out_path, def_path,
+                                 strict=strict)
             break
         elif opt == "E":
             raw = input("Enter number to edit: ").strip()
@@ -492,28 +525,32 @@ if __name__ == "__main__":
                         help="Run in interactive mode")
     parser.add_argument("--app", choices=sorted(APPS),
                         help="Build just one app (writer/calc/impress)")
+    parser.add_argument("--strict", action="store_true",
+                        help="Fail instead of skipping unparsable, blocked, "
+                             "or duplicate shortcuts")
     args = parser.parse_args()
 
-    if args.interactive:
-        interactive_mode()
-    elif args.map:
-        defaults_path = args.defaults
-        out_path = args.out
-        if defaults_path is None or out_path is None:
-            paired_defaults, paired_out = _default_pair_for(args.map)
-            defaults_path = defaults_path or paired_defaults
-            out_path = out_path or paired_out
-        if not out_path:
-            parser.error("--out is required when --map is not one of "
-                         "writer.json, calc.json, impress.json")
-        try:
-            generate_package(args.map, out_path, defaults_path)
-        except (OSError, ValueError, KeyError) as exc:
-            print(f"Error: {exc}", file=sys.stderr)
-            sys.exit(1)
-    elif args.app:
-        mapping_rel, defaults_rel, out_rel = APPS[args.app]
-        generate_package(repo_path(mapping_rel), repo_path(out_rel),
-                         repo_path(defaults_rel))
-    else:
-        build_all()
+    try:
+        if args.interactive:
+            interactive_mode(strict=args.strict)
+        elif args.map:
+            defaults_path = args.defaults
+            out_path = args.out
+            if defaults_path is None or out_path is None:
+                paired_defaults, paired_out = _default_pair_for(args.map)
+                defaults_path = defaults_path or paired_defaults
+                out_path = out_path or paired_out
+            if not out_path:
+                parser.error("--out is required when --map is not one of "
+                             "writer.json, calc.json, impress.json")
+            generate_package(args.map, out_path, defaults_path,
+                             strict=args.strict)
+        elif args.app:
+            mapping_rel, defaults_rel, out_rel = APPS[args.app]
+            generate_package(repo_path(mapping_rel), repo_path(out_rel),
+                             repo_path(defaults_rel), strict=args.strict)
+        else:
+            build_all(strict=args.strict)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)

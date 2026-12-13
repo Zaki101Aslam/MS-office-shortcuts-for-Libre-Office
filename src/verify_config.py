@@ -6,7 +6,9 @@ Checks (errors fail the run; warnings are printed but pass):
 * accelerator namespace present
 * every item has accel:code + xlink:href, the code is a real KEY_* code
   (against LibreOffice's keymapping.cxx / keycodes.hxx tables), and the
-  command starts with .uno:
+  command starts with .uno: and exists in the vendored command lists
+  (data/commands/, from LibreOffice core) — or in UNVERIFIED_COMMANDS
+  with a documented reason
 * no keyboard shortcut is bound twice (exact code+modifiers tuple)
 * warnings: commands with a literal space (should be %20), KEY_LESS /
   KEY_GREATER bindings (German-layout keys), and missing "critical"
@@ -55,6 +57,39 @@ CTRL_SHORTCUTS = {
 }
 
 _UNO_RE = re.compile(r"^\.uno:[A-Za-z][A-Za-z0-9_.]*(\?.*)?$")
+
+# Commands that appear in none of the vendored lists (Generic/Writer/Calc
+# Commands.xcu + default accelerators). None of these could be sourced:
+# Impress/Draw register commands in the sd module (no standalone
+# Commands.xcu in core) and these names were not reachable from the build
+# environment. Keep each entry honest: if you verify one in a live
+# LibreOffice, delete it here and it will be checked against the lists.
+UNVERIFIED_COMMANDS = {
+    "InsertPage": "Impress: new slide (sd module command)",
+    "DuplicatePage": "Impress: duplicate slide (sd module command)",
+    "NotesMode": "Impress: notes view (sd module command)",
+    "DiaMode": "Impress: slide sorter (sd module command)",
+    "MasterPage": "Impress: master view (sd module command)",
+    "EndPresentation": "Impress: exit slideshow (sd module command)",
+    "InsertSheet": "Calc: insert sheet (not in CalcCommands.xcu snapshot)",
+    "GoToNextCell": "Calc: Tab handled by grid, not a dispatch command?",
+    "ContextMenu": "dispatch-level: shown by the framework, not registered",
+    "GoToStartOfLineSel": "Writer: dispatch-level selection command",
+    "GoToEndOfLineSel": "Writer: dispatch-level selection command",
+    "GoToStartOfDocSel": "Writer: dispatch-level selection command",
+    "GoToEndOfDocSel": "Writer: dispatch-level selection command",
+}
+
+
+def _load_known_commands():
+    """Union of the vendored command lists (data/commands/*.txt)."""
+    known = set()
+    for path in sorted((REPO_ROOT / "data" / "commands").glob("*.txt")):
+        known.update(path.read_text(encoding="utf-8").split())
+    return known
+
+
+KNOWN_COMMANDS = _load_known_commands()
 
 
 def _items(root):
@@ -117,6 +152,13 @@ def verify_cfg(cfg_path):
             errors.append(f"Invalid command format (must start with .uno:): {command}")
         elif " " in command:
             warnings.append(f"Command contains a literal space (use %20): {command}")
+        else:
+            cmd_name = command[5:].split("?", 1)[0]
+            if (KNOWN_COMMANDS and cmd_name not in KNOWN_COMMANDS
+                    and cmd_name not in UNVERIFIED_COMMANDS):
+                errors.append(
+                    f"Unknown UNO command (not in data/commands lists "
+                    f"and not allowlisted): {command}")
         if code in ("KEY_LESS", "KEY_GREATER"):
             warnings.append(
                 f"{code} is a German-layout key; on US layouts < > are "

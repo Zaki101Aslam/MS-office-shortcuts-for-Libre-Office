@@ -21,7 +21,7 @@ jobs:
       - name: Unit tests
         run: python -m unittest discover -s tests -v
       - name: Generate configs
-        run: python src/generate_config.py
+        run: python src/generate_config.py --strict
       - name: Verify generated configs
         run: python src/verify_config.py
       - name: Committed dist/ is up to date

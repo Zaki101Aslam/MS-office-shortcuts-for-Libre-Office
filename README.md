@@ -243,15 +243,17 @@ fails if `dist/` is stale on any of them.
 
 ```bash
 python -m unittest discover -s tests -v   # parser/generator unit tests
-python src/generate_config.py
-python src/verify_config.py                # structure, KEY_* codes, duplicates
+python src/generate_config.py --strict    # fail on unparsable/duplicate rows
+python src/verify_config.py                # structure, KEY_* codes, commands, duplicates
 ```
 
 `verify_config.py` checks the zip + manifest, XML validity, that every
 `accel:code` is a real LibreOffice `KEY_*` code, that commands start with
-`.uno:`, and that no shortcut is bound twice. Missing critical keys
-(arrows, Ctrl+C, …) and German-layout `KEY_LESS`/`KEY_GREATER` bindings are
-warnings, not failures.
+`.uno:` **and exist** in the vendored LibreOffice command lists
+([`data/commands/`](data/commands/), or the reasoned
+`UNVERIFIED_COMMANDS` allowlist), and that no shortcut is bound twice.
+Missing critical keys (arrows, Ctrl+C, …) and German-layout
+`KEY_LESS`/`KEY_GREATER` bindings are warnings, not failures.
 
 ### GUI verification (optional, needs a desktop)
 
@@ -260,7 +262,11 @@ check the saved document. They take over your mouse/keyboard while running,
 need a graphical desktop session (not headless/SSH), and find LibreOffice
 on PATH or in its standard install location (`C:\Program Files\LibreOffice`,
 `/Applications/LibreOffice.app`). On macOS they send ⌘ where Windows/Linux
-send Ctrl, matching mod1.
+send Ctrl, matching mod1. Each run uses an **isolated profile** with the
+shipped `.cfg` installed, so results reflect these bindings (not your
+loaded ones) and your real profile is never touched. On macOS, pyautogui
+also needs Accessibility permission for your terminal/editor (System
+Settings → Privacy & Security → Accessibility).
 
 ```bash
 pip install -r requirements.txt   # pyautogui + odfpy
@@ -274,28 +280,36 @@ Test documents land in `test-output/`.
 
 ## Known limitations
 
-- **Impress commands not yet re-verified against a live Impress.** The
-  Impress-specific commands (`InsertPage`, `DuplicatePage`, `Presentation`,
-  `NotesMode`, `DiaMode`, `MasterPage`, …) weren't in the Generic/Writer/
-  Calc command lists checked during the audit, and no LibreOffice was
-  available in the build environment. They follow LibreOffice's documented
-  slot names, and `verify_impress_gui.py` covers New Slide + Duplicate
-  Slide — please report anything that doesn't fire.
-- **Shared `.uno:ContextMenu`, `.uno:WordLeftSel`/`WordRightSel`, and
-  `.uno:GoTo*Sel` defaults** likewise weren't in those three lists; they're
-  dispatch-level commands LibreOffice handles internally, kept as-is.
+- **Commands not found in any upstream list are allowlisted, not verified.**
+  The verifier checks every `.uno:` command against vendored LibreOffice
+  core lists ([`data/commands/`](data/commands/)). Thirteen commands appear
+  in none of them — mostly Impress/Draw slot commands (`InsertPage`,
+  `DuplicatePage`, `NotesMode`, `DiaMode`, `MasterPage`,
+  `EndPresentation`), which register in the sd module rather than a
+  standalone `Commands.xcu`, plus dispatch-level ones (`ContextMenu`,
+  `GoTo*Sel`, `GoToNextCell`, `InsertSheet`). They're enumerated with
+  reasons in `UNVERIFIED_COMMANDS` in
+  [`src/verify_config.py`](src/verify_config.py). If you confirm one in a
+  live LibreOffice, please PR its removal from the allowlist.
+  `verify_impress_gui.py` covers New Slide + Duplicate Slide.
 - **Layouts:** punctuation assumes a US layout. `Ctrl+Shift+<`/`>` in the
   Impress map resolve to the physical `,`/`.` keys (US < and >), which is
   what the verifier's KEY_LESS/KEY_GREATER warning is about.
 - Modifiers are LibreOffice's: `Ctrl+…` (mod1) is ⌘ on macOS; use `Cmd+…`
   rows (mod3 = Ctrl on macOS, Win key on Windows) only if you need bindings
   distinct from the primary key.
+- **macOS gotcha:** `Ctrl+Space` (Clear Formatting in Writer, Select Column
+  in Calc) collides with macOS's "select input source" unless you disable
+  it in System Settings → Keyboard → Shortcuts. Same pattern applies to
+  any binding the OS reserves.
 
 ## Contributing
 
-Open an issue or PR with new rows in `mappings/*.json` (or corrections to
-`defaults/*.json`), then run the generator + verifier and commit the
-regenerated `dist/*.cfg` in the same PR.
+See [CONTRIBUTING.md](CONTRIBUTING.md). In short: edit `mappings/*.json`,
+run tests + `generate_config.py --strict` + `verify_config.py`, update the
+README table, and commit the regenerated `dist/*.cfg` in the same PR.
+Changes are recorded in [CHANGELOG.md](CHANGELOG.md); tagging `vX.Y.Z`
+publishes a GitHub release with the three `.cfg` files attached.
 
 ## License
 

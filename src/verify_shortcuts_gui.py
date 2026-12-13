@@ -8,10 +8,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_utils import (PRIMARY_KEY, check_deps, get_executable,  # noqa: E402
+from test_utils import (PRIMARY_KEY, check_deps, launch_app,  # noqa: E402
                         test_output_path)
-
-import subprocess
 
 
 def verify_shortcuts_gui():
@@ -24,20 +22,9 @@ def verify_shortcuts_gui():
     print("WARNING: This script will take control of your mouse and keyboard.")
     print("Please do not touch anything until it finishes.")
 
-    print("\nLaunching LibreOffice Writer...")
-    executable = get_executable()
-    proc = subprocess.Popen([executable, "--writer", "--nologo", "--nodefault"])
-    print("Waiting 10 seconds for LibreOffice to load...")
-    time.sleep(10)
-    try:
-        screen_width, screen_height = pyautogui.size()
-    except Exception as exc:  # headless / no DISPLAY
-        proc.terminate()
-        print(f"Error: no graphical display available ({exc}). "
-              "Run this on a desktop session.")
-        sys.exit(1)
-    pyautogui.click(screen_width // 2, screen_height // 2)
-    time.sleep(1)
+    # Isolated profile with the shipped Writer .cfg installed, so this
+    # tests our bindings rather than whatever the user has loaded.
+    proc = launch_app("writer")
 
     def type_and_enter(text_to_type, wait=0.5):
         pyautogui.write(text_to_type, interval=0.1)

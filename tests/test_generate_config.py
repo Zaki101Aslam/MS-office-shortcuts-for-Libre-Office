@@ -64,6 +64,18 @@ class ParseShortcutTests(unittest.TestCase):
         self.assertParse("Shift+Enter", "KEY_RETURN", shift=True)
         self.assertParse("Ctrl+Space", "KEY_SPACE", mod1=True)
 
+    def test_two_keys_rejected(self):
+        for text in ("Ctrl+A+B", "A+B"):
+            code, _ = gen.parse_shortcut(text)
+            self.assertIsNone(code, text)
+
+    def test_strict_xml_raises_on_problems(self):
+        bad = [{"command_name": "Bad", "uno_command": ".uno:Save",
+                "ms_shortcut": "Ctrl+FOO"}]
+        gen.create_xml(bad)  # non-strict tolerates
+        with self.assertRaises(ValueError):
+            gen.create_xml(bad, strict=True)
+
 
 class XmlGenerationTests(unittest.TestCase):
     def test_escapes_quotes_and_ampersands(self):
@@ -145,6 +157,17 @@ class PackageTests(unittest.TestCase):
                 self.assertIn("Configurations2/accelerator/current.xml",
                               zf.namelist())
 
+    def test_merge_matches_by_parsed_key_not_string(self):
+        # 'Ctrl+Shift+>' and 'Ctrl+>' are the same key; string-keyed merge
+        # would keep both and create_xml would silently drop one.
+        custom = [{"command_name": "Grow", "uno_command": ".uno:Grow",
+                   "ms_shortcut": "Ctrl+Shift+>"}]
+        defaults = [{"command_name": "Grow", "uno_command": ".uno:Grow",
+                     "ms_shortcut": "Ctrl+>"}]
+        merged = gen.merge_mappings(custom, defaults)
+        self.assertEqual([m["ms_shortcut"] for m in merged],
+                         ["Ctrl+Shift+>"])
+
     def test_merge_custom_overrides_default(self):
         custom = [{"command_name": "Save As", "uno_command": ".uno:SaveAs",
                    "ms_shortcut": "F12"}]
@@ -222,6 +245,26 @@ class VerifierTests(unittest.TestCase):
             errors, _ = ver.verify_cfg(
                 self._write_cfg(tmp, xml_text, manifest=False))
         self.assertTrue(any("manifest" in e.lower() for e in errors))
+
+
+class ReadmeDriftTests(unittest.TestCase):
+    """README shortcut tables must match mappings/*.json exactly."""
+
+    def test_readme_tables_match_mappings(self):
+        import re
+        readme = (gen.REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        rows = {
+            (a.strip(), b.strip(), c.strip())
+            for a, b, c in re.findall(
+                r"^\| ([^|]+) \| ([^|]+) \| ([^|]+) \|$", readme, re.M)
+        }
+        for stem, (mp, _, _) in gen.APPS.items():
+            data = gen.load_mappings(gen.repo_path(mp))
+            expected = {(r["ms_shortcut"], r["uno_command"][5:],
+                         r["command_name"]) for r in data}
+            self.assertTrue(
+                expected <= rows,
+                f"{stem}: README missing rows {sorted(expected - rows)[:5]} ...")
 
 
 if __name__ == "__main__":

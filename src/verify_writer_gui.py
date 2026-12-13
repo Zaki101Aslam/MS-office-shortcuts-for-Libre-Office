@@ -25,9 +25,16 @@ def verify_writer_gui():
     pyautogui.write("Pass", interval=0.1)
     pyautogui.press("enter")
 
-    print("Test: Styles (primary+1 Heading 1)")
+    # Heading 1 in the shipped config is primary+Alt+1 (Office-style);
+    # primary+1 alone is Single Spacing (SpacePara1) in mappings/writer.json,
+    # so the old test passed on LibreOffice defaults, not on our .cfg.
+    print("Test: Styles (primary+Alt+1 Heading 1)")
     pyautogui.write("HeadingText", interval=0.1)
-    pyautogui.hotkey(PRIMARY_KEY, "1")  # Heading 1
+    if PRIMARY_KEY == "command":
+        # macOS: mod1=Cmd, mod2=Option — pyautogui spells it "alt".
+        pyautogui.hotkey("command", "alt", "1")
+    else:
+        pyautogui.hotkey(PRIMARY_KEY, "alt", "1")
     pyautogui.press("enter")
 
     print("Test: Undo/Redo (primary+Z/Y)")
